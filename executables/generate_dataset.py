@@ -3,15 +3,20 @@ import numpy as np
 from sim import simulate
 from pathlib import Path
 
-VAL_SPLIT = 0.001761        # x100: 145116 training recordings (0.00585 = x30: 43505)
+VAL_SPLIT = 0.0058466       # x30: 256 validation / 43530 training positions (0.15 = x1: 1451, 0.001761 = x100: 145116)
 
-ROOM_DIM = [70, 70, 3]
-MARGIN = 1.0                # [m] minimum distance of the sources from the walls
+# First test with the floor parameters (11/30): 4 x 4 m square of sensors (similar to the demo), sources only inside
+ROOM_DIM = [4, 4, 3]        # [m] the room is the square of the sensors: sources and localizer estimates inside it
+MARGIN = 0.2                # [m] minimum distance of the sources from the walls (= from the sides of the square)
+C = 906.0                   # [m/s] fixed speed: mean of v_med of the Z axis over 300-400 Hz
+                            # (calc_vel_onset.py, pair 2026-11-30 12-47, 6 scales with 1-3 accepted steps each)
+DECAY_EXPONENT = 0.5        # amplitude ~ d^-0.5: wave spreading in the plane of the floor
+ATTENUATION = 0.32          # [1/m] absorption alpha, provisional (Z, 280-600 Hz, source assumed 2 m from S1)
 Z = 1.0                     # [m] height of sensors and sources, the same for both (the localization is 2D)
 VAL_GRID_SIDE = 16         # validation grid of VAL_GRID_SIDE x VAL_GRID_SIDE positions
 TEST_GRID_SIDE = 16         # test grid of TEST_GRID_SIDE x TEST_GRID_SIDE positions, even: with an odd side
                             # a node is in the centre of the room, on the central sensor of the Y
-FS = 16000
+FS = 7680                   # [Hz] nominal ODR of the IMU (LSM6DSV16BX) of the floor sensors, the same of the demo
 SEED = 0
 
 ROOT = Path(__file__).parent.parent
@@ -34,8 +39,13 @@ SIGNAL_POOL = ROOT / "sim" / "test_signals" / "pool"
 #    "sq_10m_10db": np.array([[32.132, 30.904, Z], [39.096, 32.132, Z], [37.868, 39.096, Z], [30.904, 37.868, Z]]),
 #}
 
+#SENSOR_POS = {
+#    "y_7m_10db": np.array([[35.000, 35.000, Z], [34.298, 38.980, Z], [31.904, 32.402, Z], [38.798, 33.618, Z]]),
+#}
+
+# 4 x 4 m square, one sensor in every corner of the room (ROOM_DIM): side 4 m, aperture (diagonal) 5.66 m
 SENSOR_POS = {
-    "y_7m_10db": np.array([[35.000, 35.000, Z], [34.298, 38.980, Z], [31.904, 32.402, Z], [38.798, 33.618, Z]]),
+    "sq4x4_10db": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
 }
 
 def grid(n_side: int, centered: bool, seed: int) -> np.ndarray:
@@ -69,8 +79,9 @@ def make_dataset(out_dir: Path, sensor_pos: np.ndarray, source_pos: np.ndarray, 
         return
     print(f"Generating {out_dir.relative_to(ROOT)}")
     # overwrite=True only replaces an interrupted simulation, a complete one is skipped above
-    simulate(out_dir, sensor_pos, source_pos, FS, snr_db, room=tuple(ROOM_DIM), seed=seed, 
-             overwrite=True, signal_pool=SIGNAL_POOL)
+    simulate(out_dir, sensor_pos, source_pos, FS, snr_db, room=tuple(ROOM_DIM), seed=seed,
+             overwrite=True, signal_pool=SIGNAL_POOL, c=C, speed_mode="fixed",
+             decay_exponent=DECAY_EXPONENT, attenuation=ATTENUATION)
 
 def generate_val_datasets() -> None:
     """

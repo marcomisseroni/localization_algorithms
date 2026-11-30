@@ -1,7 +1,9 @@
 import numpy as np
 import shutil
 import json
+import yaml
 
+from dataclasses import replace
 from pathlib import Path
 from scipy.io import wavfile
 from sim.engine import SimulationConfig, load_mono_wav
@@ -9,13 +11,17 @@ from sim.engine import simulate as simulate_recording
 
 ROOT = Path(__file__).parent.parent
 DEFAULT_SIGNAL = ROOT / "sim" / "test_signals" / "footstep_walk.wav"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 SIGNAL_RNG_KEY = 1      # second word of the seed of the generator of the signal choice, separate from the noise one
+SPEED_RNG_KEY = 2       # second word of the seed of the generator of the speed curves ("distribution")
+SPEED_MODES = ("fixed", "profile", "distribution")
 
 def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray, fs: int, snr_db: float | np.ndarray | None,
              signal: str | Path = DEFAULT_SIGNAL, signal_pool: str | Path | None = None, c: float = 343.42,
              model: str = "free_field", room: tuple[float, float, float] = (50.0, 50.0, 3.0),
-             wall_absorption: float = 0.35, reflection_order: int = 2, seed: int = 0, overwrite: bool = False) -> Path:
+             wall_absorption: float = 0.35, reflection_order: int = 2, seed: int = 0, overwrite: bool = False,
+             speed_mode: str = "fixed", speed_file: str | Path | None = None, band_edges: list[float] | None = None,
+             decay_exponent: float = 1.0, attenuation: float | list[float] = 0.0) -> Path:
     """
     Simulate one recording for every source position and write the dataset in out_dir:
         dataset.json    common information (fs, sensor positions, simulation parameters) and the list of the recordings,
@@ -32,6 +38,21 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
     noise, so without signal_pool the datasets are the same as before its introduction.
     model: "free_field" or "shoebox" (room, wall_absorption and reflection_order are used only by "shoebox",
     except room that is saved in any case).
+    Propagation speed (speed_mode):
+        "fixed"         c for every frequency (with band_edges: c in every band, only the absorption changes per band)
+        "profile"       one speed per band, v_med of speed_file at the centre of the band, the same for all the recordings
+        "distribution"  one speed curve per recording: u ~ U(0, 1) drawn per recording (seeded, generator separate
+                        from noise and signal), speed of band k = v_p25 + u * (v_p75 - v_p25) of speed_file; the same u
+                        for all the bands, so the whole curve moves keeping its shape
+    speed_file: YAML written by calc_vel_onset.py (nrf5340-ble-time-sync/imu_dataset): lists freq_hz, v_med, v_p25,
+    v_p75, valid. Only the valid scales are used, interpolated on log(f); a band centre outside the valid range is an
+    error (no extrapolation). Required by "profile" and "distribution".
+    band_edges: K + 1 increasing frequencies [Hz] of the K bands, required by "profile" and "distribution". The content
+    below the first edge goes with the first band, the content above the last edge with the last band.
+    decay_exponent: amplitude ~ d^(-decay_exponent), 1 = sphere (air, default, as before), 0.5 = plane (floor).
+    attenuation: absorption alpha [1/m], amplitude ~ exp(-alpha * d): one value, or K values (one per band, with
+    band_edges).
+    With the defaults (fixed, no bands, decay_exponent 1, attenuation 0) the result is the same as before.
     Returns out_dir.
     """
     out_dir = Path(out_dir)
@@ -52,8 +73,20 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    config = SimulationConfig(sample_rate=fs, speed_of_sound=c, model=model, room_dimensions=tuple(room),
-                              wall_absorption=wall_absorption, reflection_order=reflection_order)
+    edges = None if band_edges is None else tuple(float(e) for e in band_edges)
+    speeds, c_ref = band_speeds(speed_mode, speed_file, edges, c, R, seed)          # (R, K) or None, reference c
+    if(np.ndim(attenuation) == 0):
+        band_att = None
+        att = float(attenuation)
+    else:
+        if(edges is None or len(attenuation) != len(edges) - 1):
+            raise ValueError("attenuation per band needs band_edges with one band per value")
+        band_att = tuple(float(a) for a in attenuation)
+        att = 0.0
+    config = SimulationConfig(sample_rate=fs, speed_of_sound=c_ref, model=model, room_dimensions=tuple(room),
+                              wall_absorption=wall_absorption, reflection_order=reflection_order,
+                              decay_exponent=decay_exponent, attenuation=att, band_edges=edges,
+                              band_attenuations=band_att)
     rec_signals = choose_signals(signal, signal_pool, R, seed)
     audio_cache = {}        # path -> audio, every signal of the pool is read once
     rng = np.random.default_rng(seed)
@@ -64,7 +97,8 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
         if(rec_signals[r] not in audio_cache):
             audio_cache[rec_signals[r]] = load_mono_wav(rec_signals[r], fs)
         audio = audio_cache[rec_signals[r]]
-        x = simulate_recording(audio, sensor_pos, source_pos[r], config).signals       # (L, N)
+        rec_config = config if speeds is None else replace(config, band_speeds=tuple(speeds[r]))
+        x = simulate_recording(audio, sensor_pos, source_pos[r], rec_config).signals   # (L, N)
         if(snr[r] is not None):
             x = add_noise(x, snr[r], rng)
         file_name = f"rec{r:04d}.wav"
@@ -75,6 +109,7 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
             "snr_db": None if snr[r] is None else float(snr[r]),
             "n_samples": x.shape[0],
             "signal": signal_name(rec_signals[r]),
+            "band_speeds": None if speeds is None else [round(float(v), 2) for v in speeds[r]],
         })
 
     # Written at the end, so that a folder without dataset.json is an interrupted simulation
@@ -84,7 +119,12 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
         "fs": fs,
         "sensor_pos": sensor_pos.tolist(),
         "simulation": {
-            "c": c,
+            "c": c_ref,
+            "speed_mode": speed_mode,
+            "speed_file": None if speed_file is None else signal_name(speed_file),
+            "band_edges": None if edges is None else list(edges),
+            "decay_exponent": decay_exponent,
+            "attenuation": att if band_att is None else list(band_att),
             "model": model,
             "room": list(room),
             "wall_absorption": wall_absorption,
@@ -97,6 +137,57 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
     with open(out_dir / "dataset.json", "w") as f:
         json.dump(dataset, f, indent=4)
     return out_dir
+
+def band_speeds(speed_mode: str, speed_file: str | Path | None, edges: tuple[float, ...] | None, c: float, R: int,
+                seed: int) -> tuple[np.ndarray | None, float]:
+    """
+    Speed of every band for every recording, (R, K), and the reference speed saved as simulation.c (the speed
+    used by the localizers that need one):
+        "fixed"         (R, K) all c if edges is given, None (no bands) otherwise; reference c
+        "profile"       v_med at the band centres, the same for every recording; reference median of v_med
+        "distribution"  v_p25 + u * (v_p75 - v_p25), one u per recording; reference median of v_med
+    The centre of a band is the geometric mean of its edges (the scales of calc_vel_onset.py are log-spaced).
+    """
+    if(speed_mode not in SPEED_MODES):
+        raise ValueError(f"speed_mode must be one of {SPEED_MODES}, got {speed_mode!r}")
+    if(speed_mode == "fixed"):
+        if(edges is None):
+            return None, float(c)
+        return np.full((R, len(edges) - 1), float(c)), float(c)
+
+    if(speed_file is None or edges is None):
+        raise ValueError(f"speed_mode {speed_mode!r} needs speed_file and band_edges")
+    edges_arr = np.asarray(edges, dtype=float)
+    centres = np.sqrt(edges_arr[:-1] * edges_arr[1:])                       # (K,)
+    v_med, v_p25, v_p75 = read_speed_file(speed_file, centres)              # (K,) each
+    c_ref = float(np.median(v_med))
+    if(speed_mode == "profile"):
+        return np.tile(v_med, (R, 1)), c_ref
+    rng = np.random.default_rng([seed, SPEED_RNG_KEY])
+    u = rng.uniform(size=(R, 1))                                            # (R, 1) one draw per recording
+    return v_p25 + u * (v_p75 - v_p25), c_ref                               # (R, K)
+
+def read_speed_file(speed_file: str | Path, centres: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    v_med, v_p25, v_p75 of the YAML of calc_vel_onset.py at the frequencies centres (K,), interpolated on log(f)
+    between the valid scales only. Raises ValueError if a centre is outside the frequency range of the valid scales.
+    """
+    with open(speed_file, "r") as f:
+        data = yaml.safe_load(f)
+    freq = np.asarray(data["freq_hz"], dtype=float)
+    valid = np.asarray(data["valid"], dtype=bool)
+    if(not np.any(valid)):
+        raise ValueError(f"{speed_file} has no valid scale")
+    f_ok = freq[valid]
+    out_of_range = (centres < f_ok.min()) | (centres > f_ok.max())
+    if(np.any(out_of_range)):
+        raise ValueError(f"band centres {np.round(centres[out_of_range], 1).tolist()} Hz are outside the valid scales "
+                         f"of {speed_file} ({f_ok.min():.1f}-{f_ok.max():.1f} Hz, {int(valid.sum())} valid scales)")
+    out = []
+    for key in ("v_med", "v_p25", "v_p75"):
+        v = np.asarray(data[key], dtype=float)[valid]
+        out.append(np.interp(np.log(centres), np.log(f_ok), v))
+    return out[0], out[1], out[2]
 
 def choose_signals(signal: str | Path, signal_pool: str | Path | None, R: int, seed: int) -> list[Path]:
     """

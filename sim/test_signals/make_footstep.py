@@ -1,11 +1,15 @@
 """
-Generate synthetic footstep-like vibration signals to be used as input of the simulator.
-Each step is a heel impact followed by a toe impact, both modelled as band-limited noise
-with an exponential decay. The result is impulsive and broadband in the low frequencies.
-Besides the two fixed signals (footstep_single.wav, footstep_walk.wav) it generates a pool of random walks in pool/,
-used by sim.simulate through signal_pool: different number of steps, step times and step shapes.
+Generate the source signals of the simulator.
+Pool of random walks in pool/, used by sim.simulate through signal_pool: different number of steps, step times,
+amplitudes and step shapes. The steps of a walk are (--source):
+    real        (default) single steps measured on the floor (Z axis of the IMU), taken at random from real_steps/,
+                a link to nrf5340-ble-time-sync/imu_dataset/data/wav (written by generate_wav.py); every step is
+                normalized to peak 1 before its random amplitude, so a very strong measured step does not dominate
+    synthetic   heel impact followed by a toe impact, both band-limited noise with an exponential decay
+It also writes the two fixed synthetic signals footstep_single.wav and footstep_walk.wav (default signal of simulate).
 """
 
+import argparse
 import json
 import numpy as np
 
@@ -13,10 +17,11 @@ from pathlib import Path
 from scipy.io import wavfile
 from scipy.signal import butter, sosfiltfilt
 
-FS = 16000              # Simulator sample rate [Hz]
-BAND = (20, 400)        # Band of the impacts [Hz]
+FS = 7680               # Simulator sample rate [Hz], nominal ODR of the IMU (the real steps are already at this rate)
+BAND = (20, 400)        # Band of the synthetic impacts [Hz]
 OUT_DIR = Path(__file__).parent
-STEP_LEN = 0.35         # [s] buffer of one step: heel + toe, the toe impact ends within it
+STEP_LEN = 0.35         # [s] buffer of one synthetic step: heel + toe, the toe impact ends within it
+REAL_STEPS_DIR = OUT_DIR / "real_steps"     # measured single steps, one WAV per step at FS
 
 # Pool of random walks
 POOL_DIR = OUT_DIR / "pool"
@@ -59,30 +64,59 @@ def footstep(rng: np.random.Generator, heel_decay: float = 0.030, toe_decay: flo
     return step
 
 
-def random_walk(rng: np.random.Generator) -> tuple[np.ndarray, dict]:
+def load_real_steps(steps_dir: Path) -> dict[str, np.ndarray]:
     """
-    One walk of the pool: random number of steps, step times and shape of every step (see the constants).
-    Returns the signal and its parameters (onsets and shape of every step), written in pool/pool.json.
+    Measured single steps: file name -> signal normalized to peak 1. Every WAV must be at FS.
+    """
+    files = sorted(steps_dir.glob("*.wav"))
+    if(len(files) == 0):
+        raise FileNotFoundError(f"no WAV file in {steps_dir} (link to nrf5340-ble-time-sync/imu_dataset/data/wav, "
+                                f"filled by generate_wav.py)")
+    steps = {}
+    for path in files:
+        fs, x = wavfile.read(path)
+        if(fs != FS):
+            raise ValueError(f"{path.name} is at {fs} Hz, expected {FS} Hz")
+        x = x.astype(np.float64)
+        steps[path.name] = x / np.max(np.abs(x))
+    return steps
+
+
+def random_walk(rng: np.random.Generator, real_steps: dict[str, np.ndarray] | None = None) -> tuple[np.ndarray, dict]:
+    """
+    One walk of the pool: random number of steps, step times, amplitude and shape of every step (see the constants).
+    real_steps: measured steps (load_real_steps), one chosen at random per step; None for synthetic steps.
+    Returns the signal and its parameters (onset, amplitude and shape of every step), written in pool/pool.json.
     """
     n_steps = int(rng.integers(N_STEPS[0], N_STEPS[1] + 1))
     onsets = [rng.uniform(*FIRST_STEP)]
     for _ in range(n_steps - 1):
         onsets.append(onsets[-1] + rng.uniform(*STEP_INTERVAL))
-    duration = max(onsets[-1] + STEP_LEN + rng.uniform(*TAIL), MIN_DURATION)
+    names = None if real_steps is None else sorted(real_steps)
+    step_len = STEP_LEN if real_steps is None else max(s.size for s in real_steps.values()) / FS
+    duration = max(onsets[-1] + step_len + rng.uniform(*TAIL), MIN_DURATION)
     x = np.zeros(int(duration * FS))
     steps = []
     for onset in onsets:
-        params = {
-            "onset_s": onset,
-            "amp": rng.uniform(*STEP_AMP),
-            "heel_decay": rng.uniform(*HEEL_DECAY),
-            "toe_decay": rng.uniform(*TOE_DECAY),
-            "toe_delay": rng.uniform(*TOE_DELAY),
-            "toe_amp": rng.uniform(*TOE_AMP),
-            "band": [rng.uniform(*BAND_LOW), rng.uniform(*BAND_HIGH)],
-        }
-        s = params["amp"] * footstep(rng, params["heel_decay"], params["toe_decay"], params["toe_delay"],
-                                     params["toe_amp"], tuple(params["band"]))
+        if(real_steps is None):
+            params = {
+                "onset_s": onset,
+                "amp": rng.uniform(*STEP_AMP),
+                "heel_decay": rng.uniform(*HEEL_DECAY),
+                "toe_decay": rng.uniform(*TOE_DECAY),
+                "toe_delay": rng.uniform(*TOE_DELAY),
+                "toe_amp": rng.uniform(*TOE_AMP),
+                "band": [rng.uniform(*BAND_LOW), rng.uniform(*BAND_HIGH)],
+            }
+            s = params["amp"] * footstep(rng, params["heel_decay"], params["toe_decay"], params["toe_delay"],
+                                         params["toe_amp"], tuple(params["band"]))
+        else:
+            params = {
+                "onset_s": onset,               # start of the WAV of the step (its peak is about 50 ms later)
+                "amp": rng.uniform(*STEP_AMP),
+                "step": names[int(rng.integers(len(names)))],
+            }
+            s = params["amp"] * real_steps[params["step"]]
         k = int(onset * FS)
         x[k:k + s.size] += s
         steps.append(params)
@@ -96,29 +130,37 @@ def save(path: Path, x: np.ndarray, verbose: bool = True) -> None:
         print(f"{path.name}: {x.size / FS:.2f} s")
 
 
-def generate_pool() -> None:
+def generate_pool(source: str) -> None:
     """
     POOL_SIZE random walks in POOL_DIR (step_000.wav, ...) and their parameters in POOL_DIR/pool.json.
-    The pool is replaced at every run; with the same POOL_SEED it is the same.
+    source: "real" (measured steps of REAL_STEPS_DIR) or "synthetic".
+    The pool is replaced at every run; with the same POOL_SEED and the same steps it is the same.
     """
+    real_steps = load_real_steps(REAL_STEPS_DIR) if source == "real" else None
     POOL_DIR.mkdir(exist_ok=True)
     for old in POOL_DIR.glob("*.wav"):
         old.unlink()
     rng = np.random.default_rng(POOL_SEED)
     info = []
     for i in range(POOL_SIZE):
-        x, params = random_walk(rng)
+        x, params = random_walk(rng, real_steps)
         name = f"step_{i:03d}.wav"
         save(POOL_DIR / name, x, verbose=False)
         info.append({"file": name, **params})
     with open(POOL_DIR / "pool.json", "w") as f:
-        json.dump({"fs": FS, "seed": POOL_SEED, "signals": info}, f, indent=4)
+        json.dump({"fs": FS, "seed": POOL_SEED, "source": source,
+                   "real_steps": None if real_steps is None else sorted(real_steps), "signals": info}, f, indent=4)
     n = [s["n_steps"] for s in info]
     d = [s["duration_s"] for s in info]
-    print(f"pool: {POOL_SIZE} signals in {POOL_DIR}, steps {min(n)}-{max(n)}, duration {min(d):.2f}-{max(d):.2f} s")
+    print(f"pool ({source}): {POOL_SIZE} signals in {POOL_DIR}, steps {min(n)}-{max(n)}, "
+          f"duration {min(d):.2f}-{max(d):.2f} s")
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate the source signals of the simulator (fixed signals and pool).")
+    parser.add_argument("--source", default="real", choices=["real", "synthetic"],
+                        help="steps of the pool: measured (real_steps/) or synthetic")
+    args = parser.parse_args()
     rng = np.random.default_rng(0)
 
     # Single step with 0.5 s of silence before and 1 s after
@@ -136,7 +178,7 @@ def main() -> None:
         walk[k:k + s.size] += s
     save(OUT_DIR / "footstep_walk.wav", walk)
 
-    generate_pool()
+    generate_pool(args.source)
 
 
 if(__name__ == "__main__"):

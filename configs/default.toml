@@ -1,17 +1,18 @@
 # Parameters of the real-time stream simulation
 [stream]
-hop = 16384
+# All the lengths of this file are in samples at fs = 7680 Hz (nominal ODR of the IMU)
+hop = 8192                      # ~1.07 s
 
 # Localization
 [localization.bf_gcc_ls]
 L = "auto"                   # "auto" -> ceil(1.1 * tau_max) + 1, computed from the sensor positions; or an integer with L - 1 >= tau_max
-Nw = 4096
+Nw = 2048                       # ~0.27 s
 cc_type = "roth"                # cc -> simple cross-correlation, roth, scot, phat are the possible windows for gcc
 
 [localization.wv_tdoa_mlt]
 n_scales = 50
-v_min = 340
-v_max = 345
+v_min = 815                     # [m/s] c of the dataset (906) -10 %
+v_max = 997                     # [m/s] c of the dataset (906) +10 %
 v_count = 50
 h_range = 5
 h_steps = 100
@@ -23,22 +24,23 @@ weights_dir = "checkpoints"     # folder with one checkpoint per configuration, 
 
 # Detection
 [detection.amp_thr]
-post_margin = 320
-window = 1600
+post_margin = 154               # ~20 ms
+window = 768                    # ~0.1 s
 learning_rate = 0.1
 k = 1.5
 min_thr = 1e-6
 
 [detection.raw]
-input_size = 24000
-stride = 2400
+input_size = 12000              # ~1.56 s, multiple of 2400 (one output frame of the network every 2400 samples)
+stride = 2400                   # one frame, ~0.31 s
 
 # Event: common for detection and localization
 [event]
-pre_margin = 1500
+pre_margin = 720                # ~94 ms
 
 # Frequency band in which the event is contained
 [band]
-low_cutoff = 20
-high_cutoff = 500
+low_cutoff = 300                # below ~300 Hz the speed of the floor waves (Z axis) cannot be estimated
+high_cutoff = 400               # first test: band of the fixed speed c (mean of Z over 300-400 Hz); 300-2000 Hz
+                                # holds ~84 % of the energy of the measured steps, 300-400 Hz less
 filter_order = 4

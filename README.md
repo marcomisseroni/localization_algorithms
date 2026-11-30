@@ -137,6 +137,17 @@ simulate(out_dir, sensor_pos, source_pos, fs, snr_db,
 delays and 1 / distance attenuation. Unlike the original, the signals are **not normalized**: they keep their physical
 amplitude, so it can be compared between recordings and datasets, as with real measurements.
 
+Floor waves (all options of `simulate()`, defaults = original behaviour):
+- amplitude of every path `d^(-decay_exponent) * exp(-attenuation * d)`: `decay_exponent` 1 = sphere (air), 0.5 = wave
+  spreading in the plane of the floor; `attenuation` = absorption alpha [1/m], one value or one per band;
+- `band_edges`: the source signal is split into K complementary bands (raised-cosine transitions, the bands sum to the
+  signal), every band propagates with its own speed (one set of RIRs per band, so `shoebox` reflections still work)
+  and the microphone signal is the sum of the bands;
+- `speed_mode`: `"fixed"` (`c` in every band), `"profile"` (`v_med` of `speed_file` at the band centres) or
+  `"distribution"` (per recording `v_p25 + u * (v_p75 - v_p25)`, `u ~ U(0, 1)`, same `u` for all the bands).
+  `speed_file` is the YAML written by `calc_vel_onset.py` of `nrf5340-ble-time-sync/imu_dataset`; only its valid scales
+  are used, interpolated on log(f), and a band centre outside them is an error.
+
 ### Dataset format
 
 ```
@@ -148,21 +159,27 @@ amplitude, so it can be compared between recordings and datasets, as with real m
 
 ```json
 {
-  "format_version": 2,
+  "format_version": 3,
   "origin": "simulated",
-  "fs": 16000,
+  "fs": 7680,
   "sensor_pos": [[35.0, 35.0, 1.0], ...],
-  "simulation": {"c": 343.42, "model": "free_field", "room": [70, 70, 3], "wall_absorption": 0.35,
-                 "reflection_order": 2, "signal_pool": null, "seed": 3},
+  "simulation": {"c": 1001.1, "speed_mode": "distribution", "speed_file": "/.../2026-11-30_12-47-03_802005769_vel_z.yaml",
+                 "band_edges": [280.0, 340.0, 410.0, 500.0, 600.0], "decay_exponent": 0.5, "attenuation": 0.32,
+                 "model": "free_field", "room": [70, 70, 3], "wall_absorption": 0.35,
+                 "reflection_order": 2, "signal_pool": "sim/test_signals/pool", "seed": 3},
   "recordings": [
     {"file": "rec0000.wav", "source_pos": [1.0, 1.0, 1.0], "snr_db": 10.0, "n_samples": 58519,
-     "signal": "sim/test_signals/footstep_walk.wav"},
+     "signal": "sim/test_signals/pool/step_000.wav", "band_speeds": [838.0, 682.8, 1044.8, 1160.2]},
     ...
   ]
 }
 ```
 
+`simulation.c` is the speed used by the localizers that need one: `c` with `"fixed"`, the median of `v_med` at the band
+centres otherwise. `band_speeds` is the speed of every band used for that recording (`null` without bands).
 A folder without `dataset.json` is an interrupted simulation. The recordings can have different lengths (`n_samples`).
+In version 2 there are no `speed_mode`, `speed_file`, `band_edges`, `decay_exponent`, `attenuation` and `band_speeds`
+(fixed speed, 1 / distance).
 In version 1 (the datasets generated before `signal_pool`) the source WAV is `simulation.signal`, common to all the
 recordings, and the recordings have no `signal`; no code of the project reads these fields.
 Real measurements can be stored in the same format (`"origin": "measured"`, without `simulation`).
@@ -359,20 +376,26 @@ argument.
 
 ## Test signals
 
-`sim/test_signals/make_footstep.py` generates footstep-like inputs at 16 kHz: a heel strike followed ~80 ms later by a
-weaker toe strike, each a 20–400 Hz noise burst with a 3 ms attack and an exponential decay.
-`footstep_single.wav` has one step at 0.5 s, `footstep_walk.wav` four steps every 0.55 s.
+`sim/test_signals/make_footstep.py` generates the source signals at 7680 Hz (`FS`, the IMU ODR).
+`footstep_single.wav` (one step at 0.5 s) and `footstep_walk.wav` (four steps every 0.55 s) are synthetic: a heel
+strike followed ~80 ms later by a weaker toe strike, each a 20–400 Hz noise burst with a 3 ms attack and an
+exponential decay.
 
 It also writes a pool of `POOL_SIZE` (100) random walks in `sim/test_signals/pool/` (`step_000.wav`, ..., seed
 `POOL_SEED`), the input of `simulate(..., signal_pool=...)`:
 
 - 1 to 6 steps, first step at 0.3-1.0 s, 0.4-0.8 s between two steps, 0.3-1.0 s of silence after the last one,
-  at least 2 s in total (one window of the network is 1.5 s);
-- every step with its own amplitude (0.7-1.0), heel and toe decay, heel-toe delay (60-100 ms), toe amplitude
-  (0.4-0.8 of the heel) and band (15-30 Hz to 300-450 Hz).
+  at least 2 s in total (one window of the network is ~1.56 s);
+- `--source real` (default): every step is one of the measured single steps (Z axis of the IMU) in
+  `sim/test_signals/real_steps/`, chosen at random, normalized to peak 1 and scaled by its own amplitude (0.7-1.0).
+  `real_steps` is a git-ignored relative link to `nrf5340-ble-time-sync/imu_dataset/data/wav/` (written by
+  `generate_wav.py`; the two repositories side by side), so it has to be created again on a new machine;
+- `--source synthetic`: every step with its own amplitude (0.7-1.0), heel and toe decay, heel-toe delay (60-100 ms),
+  toe amplitude (0.4-0.8 of the heel) and band (15-30 Hz to 300-450 Hz).
 
-`pool/pool.json` lists the parameters of every signal (number of steps, onset and shape of every step). The pool is
-replaced at every run and is the same with the same seed; the two fixed WAVs do not change.
+`pool/pool.json` lists the source and the parameters of every signal (number of steps, onset, amplitude and measured
+step or shape of every step). The pool is replaced at every run and is the same with the same seed and the same steps;
+the two fixed WAVs do not change.
 
 ## Conventions
 

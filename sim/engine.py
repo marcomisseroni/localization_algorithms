@@ -6,7 +6,12 @@ Taken from selkd_simulator/engine.py of https://github.com/jjavierk/acustic-arra
 - the signals are not normalized: the amplitudes are the physical ones (1 / distance for every path),
   so they can be compared between recordings and datasets;
 - removed what is not used by sim/simulate.py: array layouts, random source positions, test chirp,
-  export to WAV/JSON (now in sim/simulate.py).
+  export to WAV/JSON (now in sim/simulate.py);
+- minimum sample rate lowered from 8000 to 1000 Hz, for the 7680 Hz of the IMU;
+- amplitude of every path refl^order * d^(-decay_exponent) * exp(-alpha * d) instead of refl^order / d
+  (decay_exponent = 1, alpha = 0 give the original 1 / d; 0.5 is a wave spreading in the plane of a floor);
+- optional frequency bands (band_edges): the source signal is split into complementary bands and every band
+  propagates with its own speed and absorption (dispersive medium). Without bands the result is the original one.
 """
 
 from __future__ import annotations
@@ -19,10 +24,16 @@ from typing import Literal
 
 import numpy as np
 from scipy.io import wavfile
+from scipy.fft import irfft, next_fast_len, rfft
 from scipy.signal import fftconvolve, resample_poly
 
 
 Model = Literal["free_field", "shoebox"]
+
+TRANSITION_FRACTION = 0.25  # half width of the raised-cosine transition between two bands, as a fraction of the
+                            # narrower of the two bands (<= 0.25: the two transitions of a band never overlap)
+BAND_PAD_PERIODS = 4.0      # zero padding of the band split = BAND_PAD_PERIODS / (narrowest transition half width),
+                            # so the ringing of the band filters does not wrap around (circular FFT)
 
 
 @dataclass(frozen=True)
@@ -34,10 +45,16 @@ class SimulationConfig:
     wall_absorption: float = 0.35
     reflection_order: int = 2
     fractional_filter_half_length: int = 24
+    decay_exponent: float = 1.0                         # amplitude ~ d^(-decay_exponent): 1 sphere (air), 0.5 plane (floor)
+    attenuation: float = 0.0                            # [1/m] absorption alpha, amplitude ~ exp(-alpha * d), without bands
+    band_edges: tuple[float, ...] | None = None         # [Hz] K + 1 increasing edges of the bands; None = one band
+                                                        # with speed_of_sound and attenuation
+    band_speeds: tuple[float, ...] | None = None        # [m/s] K speeds, one per band (required with band_edges)
+    band_attenuations: tuple[float, ...] | None = None  # [1/m] K absorptions; None = attenuation for every band
 
     def validate(self) -> None:
-        if self.sample_rate < 8_000:
-            raise ValueError("Sample rate must be at least 8000 Hz")
+        if self.sample_rate < 1_000:        # was 8000 (audio); the IMU of the floor sensors runs at 7680 Hz
+            raise ValueError("Sample rate must be at least 1000 Hz")
         if self.speed_of_sound <= 0:
             raise ValueError("Speed of sound must be positive")
         if self.model not in ("free_field", "shoebox"):
@@ -50,15 +67,40 @@ class SimulationConfig:
             raise ValueError("Reflection order must lie between 0 and 8")
         if self.fractional_filter_half_length < 4:
             raise ValueError("Fractional-delay half length must be at least 4")
+        if self.decay_exponent < 0:
+            raise ValueError("The decay exponent must not be negative")
+        if self.attenuation < 0:
+            raise ValueError("The attenuation must not be negative")
+        if self.band_edges is not None:
+            edges = np.asarray(self.band_edges, dtype=float)
+            K = len(edges) - 1
+            if K < 1 or np.any(np.diff(edges) <= 0):
+                raise ValueError("band_edges must be at least 2 strictly increasing frequencies")
+            if edges[0] <= 0 or edges[-1] >= self.sample_rate / 2:
+                raise ValueError("band_edges must lie between 0 Hz and the Nyquist frequency")
+            if self.band_speeds is None or len(self.band_speeds) != K or min(self.band_speeds) <= 0:
+                raise ValueError(f"band_speeds must contain {K} positive speeds, one per band")
+            if self.band_attenuations is not None and (len(self.band_attenuations) != K or min(self.band_attenuations) < 0):
+                raise ValueError(f"band_attenuations must contain {K} non-negative values, one per band")
+
+    def bands(self) -> tuple[tuple[float, ...], tuple[float, ...]]:
+        """
+        Speed and absorption of every band: (speeds, attenuations), K values each (K = 1 without band_edges).
+        """
+        if self.band_edges is None:
+            return (self.speed_of_sound,), (self.attenuation,)
+        K = len(self.band_edges) - 1
+        attenuations = self.band_attenuations if self.band_attenuations is not None else (self.attenuation,) * K
+        return tuple(self.band_speeds), tuple(attenuations)
 
 
 @dataclass
 class SimulationResult:
     signals: np.ndarray                 # (L, N) physical amplitudes
-    impulse_responses: np.ndarray       # (N, rir_length)
+    impulse_responses: np.ndarray       # (K, N, rir_length) one set per band, zero padded to the longest
     direct_distances_m: np.ndarray      # (N,)
-    direct_arrival_seconds: np.ndarray  # (N,)
-    relative_arrival_seconds: np.ndarray
+    direct_arrival_seconds: np.ndarray  # (K, N) the arrival time depends on the speed of the band
+    relative_arrival_seconds: np.ndarray    # (K, N)
     common_filter_latency_samples: int
     sample_rate: int
 
@@ -127,11 +169,56 @@ def _fractional_kernel(offsets: np.ndarray, half_length: int) -> np.ndarray:
     return kernel
 
 
+def _band_masks(n_fft: int, sample_rate: int, edges: np.ndarray) -> np.ndarray:
+    """
+    Gains (K, n_fft // 2 + 1) of K complementary bands on the frequencies of an rfft of n_fft samples: they sum to 1
+    at every frequency, so the sum of the bands is the original signal. The bands are separated at the inner edges
+    edges[1:-1] by raised-cosine transitions (half width TRANSITION_FRACTION * narrower adjacent band), smoother than
+    a rectangular cut, which would ring over the whole signal. The outer edges only set the width of the first and
+    last band: the content below edges[0] belongs to band 0, the content above edges[-1] to band K - 1.
+    """
+    f = np.fft.rfftfreq(n_fft, 1 / sample_rate)
+    K = len(edges) - 1
+    widths = np.diff(edges)
+    steps = [np.ones_like(f)]                   # steps[i]: 0 below the inner edge i, 1 above it (steps[0] = 1)
+    for i in range(1, K):
+        h = TRANSITION_FRACTION * min(widths[i - 1], widths[i])
+        x = np.clip((f - (edges[i] - h)) / (2 * h), 0.0, 1.0)
+        steps.append(0.5 * (1 - np.cos(np.pi * x)))
+    steps.append(np.zeros_like(f))
+    return np.array([steps[k] - steps[k + 1] for k in range(K)])     # (K, F)
+
+
+def _split_bands(audio: np.ndarray, sample_rate: int, edges: tuple[float, ...]) -> np.ndarray:
+    """
+    Split audio (L,) into K complementary bands (K, L), whose sum is audio (see _band_masks).
+    The FFT is zero padded, so the ringing of the band filters before the start of the signal ends in the padding
+    (cut away) instead of wrapping onto the end of the signal.
+    """
+    edges = np.asarray(edges, dtype=float)
+    widths = np.diff(edges)
+    if len(edges) > 2:
+        h_min = TRANSITION_FRACTION * min(min(widths[i - 1], widths[i]) for i in range(1, len(edges) - 1))
+    else:
+        h_min = TRANSITION_FRACTION * widths[0]
+    pad = int(np.ceil(BAND_PAD_PERIODS / h_min * sample_rate))
+    n_fft = next_fast_len(len(audio) + pad)
+    spectrum = rfft(audio, n_fft)                                       # (F,)
+    masks = _band_masks(n_fft, sample_rate, edges)                      # (K, F)
+    return irfft(masks * spectrum, n_fft, axis=-1)[:, :len(audio)]      # (K, L)
+
+
 def _build_rirs(
     microphone_xyz: np.ndarray,
     source_xyz: np.ndarray,
     config: SimulationConfig,
+    speed: float,
+    attenuation: float,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Impulse responses (N, rir_length) of all the paths from the source to every microphone, for one band:
+    delay d / speed, amplitude refl^order * d^(-decay_exponent) * exp(-attenuation * d).
+    """
     direct_distances = np.linalg.norm(microphone_xyz - source_xyz, axis=1)
     if np.any(direct_distances < 0.01):
         raise ValueError("The source must be at least 1 cm from every microphone")
@@ -151,8 +238,8 @@ def _build_rirs(
             distance = float(np.linalg.norm(microphone - image_position))
             if distance < 0.01:
                 continue
-            delay_samples = distance / config.speed_of_sound * config.sample_rate + half
-            amplitude = (reflection_coefficient**order) / distance
+            delay_samples = distance / speed * config.sample_rate + half
+            amplitude = (reflection_coefficient**order) * distance**(-config.decay_exponent) * np.exp(-attenuation * distance)
             microphone_paths.append((delay_samples, amplitude))
             maximum_delay = max(maximum_delay, delay_samples)
         path_data.append(microphone_paths)
@@ -167,7 +254,7 @@ def _build_rirs(
             offsets = indices[valid].astype(np.float64) - delay_samples
             rirs[mic_index, indices[valid]] += amplitude * _fractional_kernel(offsets, half)
 
-    direct_arrivals = direct_distances / config.speed_of_sound
+    direct_arrivals = direct_distances / speed
     return rirs, direct_distances, direct_arrivals
 
 
@@ -196,13 +283,34 @@ def simulate(
         if np.any(microphones <= 0) or np.any(microphones >= room):
             raise ValueError("Every microphone must lie strictly inside the room")
 
-    rirs, distances, arrivals = _build_rirs(microphones, source, config)
-    # No normalization: physical amplitudes
-    recordings = np.vstack([fftconvolve(audio, rir, mode="full") for rir in rirs]).T
-    relative = arrivals - np.min(arrivals)
+    speeds, attenuations = config.bands()
+    if config.band_edges is None:
+        band_signals = audio[np.newaxis, :]                                     # (1, L) no split: original engine
+    else:
+        band_signals = _split_bands(audio, config.sample_rate, config.band_edges)   # (K, L)
+
+    # Every band propagates with its own speed and absorption, the microphone signal is the sum of the bands
+    band_rirs = []
+    band_arrivals = []
+    band_recordings = []
+    for band, speed, attenuation in zip(band_signals, speeds, attenuations):
+        rirs, distances, arrivals = _build_rirs(microphones, source, config, speed, attenuation)
+        band_rirs.append(rirs)
+        band_arrivals.append(arrivals)
+        # No normalization: physical amplitudes
+        band_recordings.append(np.vstack([fftconvolve(band, rir, mode="full") for rir in rirs]).T)    # (L_k, N)
+
+    length = max(r.shape[0] for r in band_recordings)       # the slowest band has the longest RIR
+    recordings = np.zeros((length, microphones.shape[0]))
+    for r in band_recordings:
+        recordings[:r.shape[0]] += r
+    rir_length = max(r.shape[1] for r in band_rirs)
+    impulse_responses = np.array([np.pad(r, ((0, 0), (0, rir_length - r.shape[1]))) for r in band_rirs])  # (K, N, R)
+    arrivals = np.array(band_arrivals)                                          # (K, N)
+    relative = arrivals - np.min(arrivals, axis=1, keepdims=True)
     return SimulationResult(
         signals=recordings,
-        impulse_responses=rirs,
+        impulse_responses=impulse_responses,
         direct_distances_m=distances,
         direct_arrival_seconds=arrivals,
         relative_arrival_seconds=relative,
