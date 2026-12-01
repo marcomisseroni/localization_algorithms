@@ -49,12 +49,13 @@ class Sample:
 
     def read(self, hop: int) -> np.ndarray | None:
         """
-        Load some data.
+        Next block of hop samples per sensor, band-pass filtered. The last block of the recording holds the samples
+        that are left (fewer than hop), so that the tail is not lost; None when the whole recording has been read.
         """
-        if(self.cursor + hop > self.signals.shape[1]):
+        if(self.cursor >= self.signals.shape[1]):
             return None
         block = self.signals[:, self.cursor:self.cursor + hop].copy()
-        self.cursor += hop
+        self.cursor += block.shape[1]
         return self.band_pass_filter(block)
 
     def band_pass_filter(self, block: np.ndarray) -> np.ndarray:

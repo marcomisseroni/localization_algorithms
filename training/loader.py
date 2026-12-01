@@ -86,6 +86,7 @@ class FootstepDataset(Dataset):
             "hop": self.def_toml["stream"]["hop"],
             "pre_margin": self.def_toml["event"]["pre_margin"],
             "amp_thr": self.def_toml["detection"]["amp_thr"],
+            "last_block": "partial",    # Sample.read returns the tail of the recording: caches built before are rebuilt
         }
 
     def load_dataset(self, dataset_dir: Path) -> None:
@@ -143,7 +144,7 @@ class FootstepDataset(Dataset):
                 print(f"\nSkip {rec['file']}: shorter than one block of {hop} samples")
                 continue
             name = Path(rec["file"]).stem
-            signal = np.concatenate(signal, axis=1).astype(np.float32)                 # (N, L), L multiple of hop
+            signal = np.concatenate(signal, axis=1).astype(np.float32)                 # (N, L), whole recording
             np.save(self.cache_dir / f"{name}_signal.npy", signal)
             np.save(self.cache_dir / f"{name}_mask.npy", np.concatenate(mask))         # (L,)
             lengths[rec["file"]] = signal.shape[1]
