@@ -1,0 +1,25 @@
+sq4x4_10db — caso VELOCITA' COSTANTE (const vel), stanza 4x4 m, SNR 10 dB
+Data: 2026-12-01
+
+Setup
+- Sim nuovo, dataset data/{training,validation,test}/sq4x4_10db, velocita' del passo costante
+- Fix Sample.read: l'ultimo blocco < hop (8192) ora e' incluso (blocco parziale)
+- frame_thr = 0.3, input_size 12000, window_stride 4800, val_stride 2400, dist_scale 4.0
+- batch 128, Adam lr 1e-3, ReduceLROnPlateau (factor 0.1, patience 15), early stopping patience 80
+- loss: 0.2 BCE + 0.8 errore di posizione
+- Checkpoint: checkpoints/sq4x4_10db.pt; log: training/log/sq4x4_10db/
+
+Training
+- Fermato all'epoca 289 (early stopping), best epoch 209
+- Validation (best): val_loss 0.0145, precision 98.6%, recall 97.8%, F1 98.2%,
+  errore mediano 2.6 cm, errore d'angolo mediano 0.69 deg
+
+Test (results/sq4x4_10db_cnn_attention.csv, 256 registrazioni, 1344 stime)
+- Registrazioni senza stima: 9/256 (run precedente con frame_thr 0.5: 78/256)
+- Errore: mediano 3.2 cm, medio 4.2 cm, p90 8.4 cm, p95 10.6 cm, max 28.5 cm
+- Bordi (x o y = 0.2/3.8 m, 13% delle stime): mediano 7.2 cm; interno: 3.0 cm
+- Mappe: results/figures/sq4x4_10db_cnn_attention_map*.png
+
+Limiti
+- Il pool di segnali (sim/test_signals/pool) e' condiviso tra train/val/test -> risultati ottimistici
+- Le 9 registrazioni senza stima non sono ancora state analizzate
