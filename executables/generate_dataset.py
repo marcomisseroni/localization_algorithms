@@ -25,6 +25,13 @@ TRAINING_DIR = ROOT / "data" / "training"
 TEST_DIR = ROOT / "data" / "test"
 SIGNAL_POOL = ROOT / "sim" / "test_signals" / "pool"
 
+# Speed profile (speed_mode "profile"): v_med of SPEED_FILE at the centre of every band, the same for all the recordings.
+# The bands cover only the reliable scales of the file (contiguous valid scales 841.7-2427.3 Hz), the same band of the
+# band-pass filter of configs/default.toml; 8 log-spaced bands, speeds ~860-1375 m/s
+SPEED_MODE = "profile"
+SPEED_FILE = ROOT / "sim" / "speed" / "2026-11-30_12-47-03_802005769_vel_z.yaml"
+BAND_EDGES = np.geomspace(850.0, 2400.0, 9).tolist()
+
 # Same formations of the old campaign, with the centre of the array in the centre of the room (35, 35).
 # The aperture is the maximum distance between two sensors, both formations are rotated by 10 deg:
 # Y: one sensor in the centre and three at 120 deg (100, 220, 340 deg) at distance aperture / sqrt(3)
@@ -44,8 +51,9 @@ SIGNAL_POOL = ROOT / "sim" / "test_signals" / "pool"
 #}
 
 # 4 x 4 m square, one sensor in every corner of the room (ROOM_DIM): side 4 m, aperture (diagonal) 5.66 m
+# sq4x4_10db: constant speed C (speed_mode "fixed"); sq4x4prof_10db: speed profile (SPEED_MODE above)
 SENSOR_POS = {
-    "sq4x4_10db": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
+    "sq4x4prof_10db": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
 }
 
 def grid(n_side: int, centered: bool, seed: int) -> np.ndarray:
@@ -80,8 +88,8 @@ def make_dataset(out_dir: Path, sensor_pos: np.ndarray, source_pos: np.ndarray, 
     print(f"Generating {out_dir.relative_to(ROOT)}")
     # overwrite=True only replaces an interrupted simulation, a complete one is skipped above
     simulate(out_dir, sensor_pos, source_pos, FS, snr_db, room=tuple(ROOM_DIM), seed=seed,
-             overwrite=True, signal_pool=SIGNAL_POOL, c=C, speed_mode="fixed",
-             decay_exponent=DECAY_EXPONENT, attenuation=ATTENUATION)
+             overwrite=True, signal_pool=SIGNAL_POOL, c=C, speed_mode=SPEED_MODE, speed_file=SPEED_FILE,
+             band_edges=BAND_EDGES, decay_exponent=DECAY_EXPONENT, attenuation=ATTENUATION)
 
 def generate_val_datasets() -> None:
     """
