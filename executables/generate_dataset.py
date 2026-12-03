@@ -8,8 +8,8 @@ VAL_SPLIT = 0.0058466       # x30: 256 validation / 43530 training positions (0.
 # First test with the floor parameters (11/30): 4 x 4 m square of sensors (similar to the demo), sources only inside
 ROOM_DIM = [4, 4, 3]        # [m] the room is the square of the sensors: sources and localizer estimates inside it
 MARGIN = 0.2                # [m] minimum distance of the sources from the walls (= from the sides of the square)
-C = 906.0                   # [m/s] fixed speed: mean of v_med of the Z axis over 300-400 Hz
-                            # (calc_vel_onset.py, pair 2026-11-30 12-47, 6 scales with 1-3 accepted steps each)
+C = 1200.0                  # [m/s] fixed speed, more precise estimate over 300-700 Hz (Z axis)
+                            # (the sq4x4_10db run used 906 m/s: mean of v_med over 300-400 Hz, calc_vel_onset.py)
 DECAY_EXPONENT = 0.5        # amplitude ~ d^-0.5: wave spreading in the plane of the floor
 ATTENUATION = 0.32          # [1/m] absorption alpha, provisional (Z, 280-600 Hz, source assumed 2 m from S1)
 Z = 1.0                     # [m] height of sensors and sources, the same for both (the localization is 2D)
@@ -25,10 +25,15 @@ TRAINING_DIR = ROOT / "data" / "training"
 TEST_DIR = ROOT / "data" / "test"
 SIGNAL_POOL = ROOT / "sim" / "test_signals" / "pool"
 
-# Speed profile (speed_mode "profile"): v_med of SPEED_FILE at the centre of every band, the same for all the recordings.
+# Propagation speed (speed_mode of sim.simulate):
+#   "fixed"         C at every frequency                                                    -> sq4x4c1200_10db
+#                   (sq4x4_10db = old run at 906 m/s, 300-400 Hz)
+#   "profile"       v_med of SPEED_FILE at the centre of every band, the same for all the recordings -> sq4x4prof_10db
+#   "distribution"  v_p25 + u * (v_p75 - v_p25), u ~ U(0, 1) drawn per recording            -> sq4x4dist_10db
 # The bands cover only the reliable scales of the file (contiguous valid scales 841.7-2427.3 Hz), the same band of the
-# band-pass filter of configs/default.toml; 8 log-spaced bands, speeds ~860-1375 m/s
-SPEED_MODE = "profile"
+# band-pass filter of configs/default.toml; 8 log-spaced bands, speeds ~860-1375 m/s (v_med)
+SPEED_MODE = "fixed"
+SPEED_TAG = {"fixed": f"c{C:.0f}", "profile": "prof", "distribution": "dist"}
 SPEED_FILE = ROOT / "sim" / "speed" / "2026-11-30_12-47-03_802005769_vel_z.yaml"
 BAND_EDGES = np.geomspace(850.0, 2400.0, 9).tolist()
 
@@ -51,9 +56,9 @@ BAND_EDGES = np.geomspace(850.0, 2400.0, 9).tolist()
 #}
 
 # 4 x 4 m square, one sensor in every corner of the room (ROOM_DIM): side 4 m, aperture (diagonal) 5.66 m
-# sq4x4_10db: constant speed C (speed_mode "fixed"); sq4x4prof_10db: speed profile (SPEED_MODE above)
+# Name: sq4x4<SPEED_TAG>_10db, the tag of SPEED_MODE tells apart the datasets of the same array
 SENSOR_POS = {
-    "sq4x4prof_10db": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
+    f"sq4x4{SPEED_TAG[SPEED_MODE]}_10db": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
 }
 
 def grid(n_side: int, centered: bool, seed: int) -> np.ndarray:

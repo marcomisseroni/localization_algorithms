@@ -96,6 +96,10 @@ def main() -> None:
     with open(dataset_path / "dataset.json") as f:
         data = json.load(f)
 
+    # The network is chosen by sensor positions and band; with more than one match (e.g. speed profile and speed
+    # distribution) the checkpoint named as the dataset folder (<configuration>.pt) is used
+    loc_kwargs = {"checkpoint_name": dataset_path.name} if args.loc == "cnn_attention" else {}
+
     rows = []           # one row per estimate, or one empty row if the sample has none
     all_err = []
     n_missed = 0
@@ -118,7 +122,8 @@ def main() -> None:
             pre_margin=conf["event"]["pre_margin"],
             low_cutoff = conf["band"]["low_cutoff"],
             high_cutoff = conf["band"]["high_cutoff"],
-            **conf["localization"][args.loc]
+            **conf["localization"][args.loc],
+            **loc_kwargs
         )
         det = DetClass(
             fs=sample.fs,

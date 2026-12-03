@@ -130,12 +130,15 @@ class CNNAttention(Localizer):
     sensor configuration. The network does not receive the sensor positions, so the checkpoint used is the one
     trained with the same sensor positions of the data. It contains the weights and the conditions of the training
     (number of sensors, fs, filter, input_size, dist_scale), that must be the same used here.
+    checkpoint_name: configuration of the training (e.g. sq4x4dist_10db), chooses <checkpoint_name>.pt when more
+    than one checkpoint has the same sensor positions and band (e.g. speed profile and speed distribution).
     """
     def __init__(self, sensor_pos: np.ndarray, fs: int, c: float | None, pre_margin: int,
-                 room_dim: list[float], low_cutoff: float, high_cutoff: float, det_thr: float, weights_dir: str):
+                 room_dim: list[float], low_cutoff: float, high_cutoff: float, det_thr: float, weights_dir: str,
+                 checkpoint_name: str | None = None):
         super().__init__(sensor_pos, fs, c, pre_margin, room_dim, low_cutoff, high_cutoff)
         self.device = torch.accelerator.current_accelerator().type if torch.accelerator.is_available() else "cpu"
-        weights_path = find_checkpoint(ROOT / weights_dir, self.sensor_pos)
+        weights_path = find_checkpoint(ROOT / weights_dir, self.sensor_pos, low_cutoff, high_cutoff, checkpoint_name)
         checkpoint = torch.load(weights_path, map_location=self.device, weights_only=True)
         band = checkpoint["data_params"]["band"]
         if(checkpoint["N"] != self.N):
@@ -206,12 +209,16 @@ def normalize_input(x: np.ndarray) -> np.ndarray:
     """
     return x / max(float(np.max(np.abs(x))), 1e-12)
 
-_CHECKPOINT_SENSORS = {}    # weights_dir -> list of (checkpoint path, sensor positions), read once per folder
+_CHECKPOINT_SENSORS = {}    # weights_dir -> list of (checkpoint path, sensor positions, band), read once per folder
 
-def find_checkpoint(weights_dir: Path, sensor_pos: np.ndarray) -> Path:
+def find_checkpoint(weights_dir: Path, sensor_pos: np.ndarray, low_cutoff: float, high_cutoff: float,
+                    name: str | None = None) -> Path:
     """
-    Checkpoint of weights_dir trained with the given sensor positions (N, 3).
-    The positions of every checkpoint are read only the first time, since a localizer is built for every recording.
+    Checkpoint of weights_dir trained with the given sensor positions (N, 3) and band [low_cutoff, high_cutoff] Hz:
+    with the same array, the band tells apart networks trained on different simulations (e.g. constant speed and
+    speed profile). If more than one matches, name (the configuration, e.g. the name of the dataset folder) chooses
+    <name>.pt among them; otherwise it is an error, so that a network is never chosen by the order of the files.
+    Positions and band of every checkpoint are read only the first time, since a localizer is built for every recording.
     """
     if(weights_dir not in _CHECKPOINT_SENSORS):
         found = []
@@ -220,12 +227,23 @@ def find_checkpoint(weights_dir: Path, sensor_pos: np.ndarray) -> Path:
                 continue                                    # interrupted training
             checkpoint = torch.load(path, map_location="cpu", weights_only=True)
             if("sensor_pos" in checkpoint):                 # checkpoints of old trainings have no sensor positions
-                found.append((path, np.array(checkpoint["sensor_pos"])))
+                band = checkpoint["data_params"]["band"]
+                found.append((path, np.array(checkpoint["sensor_pos"]), (band["low_cutoff"], band["high_cutoff"])))
         _CHECKPOINT_SENSORS[weights_dir] = found
-    for path, pos in _CHECKPOINT_SENSORS[weights_dir]:
-        if(pos.shape == sensor_pos.shape and np.allclose(pos, sensor_pos, atol=1e-6)):
-            return path
-    raise FileNotFoundError(f"No checkpoint in {weights_dir} trained with the sensor positions {sensor_pos.tolist()}")
+    matches = [path for path, pos, band in _CHECKPOINT_SENSORS[weights_dir]
+               if pos.shape == sensor_pos.shape and np.allclose(pos, sensor_pos, atol=1e-6)
+               and band == (low_cutoff, high_cutoff)]
+    if(len(matches) > 1):
+        named = [p for p in matches if p.stem == name]
+        if(len(named) == 1):
+            return named[0]
+        raise ValueError(f"More than one checkpoint in {weights_dir} with the same sensor positions and band "
+                         f"[{low_cutoff}, {high_cutoff}] Hz: {[p.name for p in matches]}, and none is named "
+                         f"{name}.pt: name the dataset folder as the configuration of the training")
+    if(not matches):
+        raise FileNotFoundError(f"No checkpoint in {weights_dir} trained with the sensor positions "
+                                f"{sensor_pos.tolist()} and the band [{low_cutoff}, {high_cutoff}] Hz")
+    return matches[0]
 
 def encode_pos(pos: np.ndarray, event_det: bool, arr_center: np.ndarray, scale: float) -> np.ndarray:
     """
