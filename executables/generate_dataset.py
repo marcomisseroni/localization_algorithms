@@ -8,10 +8,10 @@ VAL_SPLIT = 0.0058466       # x30: 256 validation / 43530 training positions (0.
 # First test with the floor parameters (11/30): 4 x 4 m square of sensors (similar to the demo), sources only inside
 ROOM_DIM = [4, 4, 3]        # [m] the room is the square of the sensors: sources and localizer estimates inside it
 MARGIN = 0.2                # [m] minimum distance of the sources from the walls (= from the sides of the square)
-C = 1200.0                  # [m/s] fixed speed, more precise estimate over 300-700 Hz (Z axis)
+C = 1250.0                  # [m/s] fixed speed, more precise estimate over 300-700 Hz (Z axis)
                             # (the sq4x4_10db run used 906 m/s: mean of v_med over 300-400 Hz, calc_vel_onset.py)
 DECAY_EXPONENT = 0.5        # amplitude ~ d^-0.5: wave spreading in the plane of the floor
-ATTENUATION = 0.32          # [1/m] absorption alpha, provisional (Z, 280-600 Hz, source assumed 2 m from S1)
+ATTENUATION = 0.45          # [1/m] absorption alpha, provisional (Z, 280-600 Hz, source assumed 2 m from S1)
 Z = 1.0                     # [m] height of sensors and sources, the same for both (the localization is 2D)
 VAL_GRID_SIDE = 16         # validation grid of VAL_GRID_SIDE x VAL_GRID_SIDE positions
 TEST_GRID_SIDE = 16         # test grid of TEST_GRID_SIDE x TEST_GRID_SIDE positions, even: with an odd side
