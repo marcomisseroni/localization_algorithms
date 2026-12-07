@@ -19,3 +19,7 @@ data/
 
 # Weights of the neural network
 checkpoints/old_sim
+# Checkpoints of the old simulation (old arrays sq_*, y_*), kept only locally
+checkpoints/sq_*.pt
+checkpoints/y_*.pt
+results/*/checkpoints/
