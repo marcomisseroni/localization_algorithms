@@ -150,10 +150,10 @@ def main() -> None:
     print(f"Using {device} device")
     T = output_frames(N, train_conf["window"]["input_size"])
     train_dataset = FootstepDataset(train_dir, train_conf["window"]["input_size"], 
-                                                  train_conf["window"]["window_stride"], train_conf["window"]["frame_thr"],
+                                                  train_conf["window"]["window_stride"],
                                                   train_conf["window"]["dist_scale"], T, def_conf, random_offset=True, seed=train_conf["training"]["seed"])
     val_dataset = FootstepDataset(val_dir, train_conf["window"]["input_size"], 
-                                                      train_conf["window"]["val_stride"], train_conf["window"]["frame_thr"],
+                                                      train_conf["window"]["val_stride"],
                                                       train_conf["window"]["dist_scale"], T, def_conf, random_offset=False, seed=train_conf["training"]["seed"])
     # Workers not persistent in training: they are created again at every epoch with a copy of the dataset, so they
     # see the new windows of make_windows()
@@ -212,14 +212,12 @@ def main() -> None:
                 "sensor_pos": sensor_pos,
                 "input_size": train_conf["window"]["input_size"],
                 "T": T,
-                "frame_thr": train_conf["window"]["frame_thr"],
+                "labels": "step_onset",     # active frame = a step arrives in it (onsets of pool.json, loader.py)
                 "dist_scale": train_conf["window"]["dist_scale"],
                 "input_norm": INPUT_NORM,
                 "data_params": {
                     "band": def_conf["band"],
                     "hop": def_conf["stream"]["hop"],
-                    "pre_margin": def_conf["event"]["pre_margin"],
-                    "amp_thr": def_conf["detection"]["amp_thr"],
                 },
                 "configuration": args.configuration,
                 "epoch": epoch + 1,

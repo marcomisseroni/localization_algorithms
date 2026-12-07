@@ -222,7 +222,7 @@ filter_order)`.
 `detect(block)` returns the list of the segments `(N, length)` ready for the localizer; `reset()` clears the state.
 
 `AmpThr`: envelope = moving average of `|x|` over `window` samples on every sensor; an event is where at least one
-sensor is above its threshold (`compute_mask(block)` returns this mask, used also to label the training data).
+sensor is above its threshold (`compute_mask(block)` returns this mask).
 The threshold is adaptive and per sensor: `max(k * median(envelope), min_thr)`, initialized on the first block and
 updated on every block with an exponential average (`learning_rate`). Since the amplitudes are physical, `min_thr` is
 only a floor for signals without noise. Every event is returned with `pre_margin` samples of noise before it, and
@@ -313,21 +313,24 @@ prints a line per recording and the statistics of `core/metrics.py`, then calls 
 
 ### `training/`
 
-- `loader.py` - `FootstepDataset(data_dir, input_size, window_stride, frame_thr, dist_scale, T, def_toml)`: `data_dir`
-  is the folder of one dataset. Every recording is read with `Sample` (same filter as `evaluate`) and labeled sample by
-  sample with `AmpThr.compute_mask`, block by block. Filtered signal (float32) and mask are computed once and saved in
-  `<data_dir>/cache/` (`recXXXX_signal.npy`, `recXXXX_mask.npy`, about 0.7 MB per recording, and `cache.json` with the
-  parameters and the lengths, written last); every window is read from disk with a memory map, so the RAM does not grow
-  with the dataset. The cache is built again if `dataset.json` (SHA-256) or band, hop, `pre_margin` or `amp_thr`
-  of `default.toml` change. Element `k`: `x` `(N, input_size)`, the normalized window, and `y`
-  `(T, 3)`: the activity mask of the window is split in `T` frames, a frame is active if more than `frame_thr` of its
-  samples are active, and its target is `encode_pos(source, active, centroid, dist_scale)`.
+- `loader.py` - `FootstepDataset(data_dir, input_size, window_stride, dist_scale, T, def_toml)`: `data_dir`
+  is the folder of one dataset. Every recording is read with `Sample` (same filter as `evaluate`), block by block.
+  The filtered signal (float32) is computed once and saved in `<data_dir>/cache/` (`recXXXX_signal.npy` and
+  `cache.json` with the parameters and the lengths, written last); every window is read from disk with a memory map,
+  so the RAM does not grow with the dataset. The cache is built again if `dataset.json` (SHA-256) or band or hop of
+  `default.toml` change. Element `k`: `x` `(N, input_size)`, the normalized window, and `y` `(T, 4)`: the window is
+  split in `T` frames of 2400 samples, a frame is active if the arrival of a step of the recording falls inside it,
+  and its target is `encode_pos(source, active, centroid, dist_scale)`. The arrivals are `onset_s + STEP_PEAK_S`
+  (30 ms, the real steps are cut 30 ms before their peak) of the steps of the source signal, read in the `pool.json`
+  next to it (`sim/test_signals/pool/pool.json`); the propagation delay (at most ~6 ms) is neglected. So the label
+  does not depend on the band or on the amplitude of the step (with the old mask of `AmpThr` and 850-2400 Hz only
+  18 % of the steps gave an active frame). A dataset whose recordings have no pool signal cannot be used for training.
   `output_frames(N, input_size)` gives `T` with a forward pass of the network.
 - `train.py <conf>`: trains on `data/training/<conf>` and validates on `data/validation/<conf>`. Loss: MSE on
   `(dx, dy)` of all the frames + MSE on `d` of the active frames. Adam, early stopping after `patience` epochs without
   improvement of the validation loss. The best weights are written in `checkpoints/<conf>.tmp.pt`, renamed to
-  `<conf>.pt` at the end, with `N`, `fs`, `input_size`, `T`, `frame_thr`, `dist_scale`, `input_norm`, `sensor_pos` and
-  `data_params` (band, hop, `amp_thr`). Every epoch it also computes on the validation set the detection precision,
+  `<conf>.pt` at the end, with `N`, `fs`, `input_size`, `T`, `labels` (`step_onset`), `dist_scale`, `input_norm`,
+  `sensor_pos` and `data_params` (band, hop). Every epoch it also computes on the validation set the detection precision,
   recall and F1 of the frames and the median position and direction error of the detected frames, written in
   `training/log/<conf>/history.csv`.
 - `plots.py`: `training/log/<conf>/loss.png` and `val_metrics.png` (called by `train.py`), and
@@ -363,7 +366,7 @@ argument.
 | Section | Keys |
 |---|---|
 | `[data]` | `train_dir`, `val_dir`: folders with one subfolder per configuration |
-| `[window]` | `input_size` (multiple of 2400), `window_stride`, `frame_thr`, `dist_scale` [m] |
+| `[window]` | `input_size` (multiple of 2400), `window_stride`, `val_stride`, `dist_scale` [m] |
 | `[training]` | `batch_size`, `lr` (Adam), `max_epochs`, `patience` (early stopping), `seed` |
 | `[output]` | `checkpoint_dir`: weights in `<checkpoint_dir>/<conf>.pt` |
 
