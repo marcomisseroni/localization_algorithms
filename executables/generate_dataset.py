@@ -8,7 +8,7 @@ VAL_SPLIT = 0.0058466       # x30: 256 validation / 43530 training positions (0.
 # First test with the floor parameters (11/30): 4 x 4 m square of sensors (similar to the demo), sources only inside
 ROOM_DIM = [4, 4, 3]        # [m] the room is the square of the sensors: sources and localizer estimates inside it
 MARGIN = 0.2                # [m] minimum distance of the sources from the walls (= from the sides of the square)
-C = 1250.0                  # [m/s] fixed speed, more precise estimate over 300-700 Hz (Z axis)
+C = 1000.0                 # [m/s] fixed speed, more precise estimate over 300-700 Hz (Z axis)
                             # (the sq4x4_10db run used 906 m/s: mean of v_med over 300-400 Hz, calc_vel_onset.py)
 DECAY_EXPONENT = 0.5        # amplitude ~ d^-0.5: wave spreading in the plane of the floor
 ATTENUATION = 0.45          # [1/m] absorption alpha, provisional (Z, 280-600 Hz, source assumed 2 m from S1)
@@ -58,7 +58,7 @@ BAND_EDGES = np.geomspace(850.0, 2400.0, 9).tolist()
 # 4 x 4 m square, one sensor in every corner of the room (ROOM_DIM): side 4 m, aperture (diagonal) 5.66 m
 # Name: sq4x4<SPEED_TAG>_10db, the tag of SPEED_MODE tells apart the datasets of the same array
 SENSOR_POS = {
-    f"sq4x4{SPEED_TAG[SPEED_MODE]}_10db": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
+    f"sq4x4{SPEED_TAG[SPEED_MODE]}_20db": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
 }
 
 def grid(n_side: int, centered: bool, seed: int) -> np.ndarray:
