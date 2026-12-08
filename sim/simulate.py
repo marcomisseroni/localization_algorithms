@@ -14,14 +14,15 @@ DEFAULT_SIGNAL = ROOT / "sim" / "test_signals" / "footstep_walk.wav"
 FORMAT_VERSION = 3
 SIGNAL_RNG_KEY = 1      # second word of the seed of the generator of the signal choice, separate from the noise one
 SPEED_RNG_KEY = 2       # second word of the seed of the generator of the speed curves ("distribution")
-SPEED_MODES = ("fixed", "profile", "distribution")
+SPEED_MODES = ("fixed", "profile", "distribution", "fixed_distribution")
 
 def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray, fs: int, snr_db: float | np.ndarray | None,
              signal: str | Path = DEFAULT_SIGNAL, signal_pool: str | Path | None = None, c: float = 343.42,
              model: str = "free_field", room: tuple[float, float, float] = (50.0, 50.0, 3.0),
              wall_absorption: float = 0.35, reflection_order: int = 2, seed: int = 0, overwrite: bool = False,
              speed_mode: str = "fixed", speed_file: str | Path | None = None, band_edges: list[float] | None = None,
-             decay_exponent: float = 1.0, attenuation: float | list[float] = 0.0) -> Path:
+             decay_exponent: float = 1.0, attenuation: float | list[float] = 0.0,
+             c_range: tuple[float, float] | None = None) -> Path:
     """
     Simulate one recording for every source position and write the dataset in out_dir:
         dataset.json    common information (fs, sensor positions, simulation parameters) and the list of the recordings,
@@ -44,6 +45,10 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
         "distribution"  one speed curve per recording: u ~ U(0, 1) drawn per recording (seeded, generator separate
                         from noise and signal), speed of band k = v_p25 + u * (v_p75 - v_p25) of speed_file; the same u
                         for all the bands, so the whole curve moves keeping its shape
+        "fixed_distribution"  one constant speed per recording, c ~ U(c_range[0], c_range[1]) drawn per recording
+                        (same generator of "distribution"), the same in every band (no dispersion); needs band_edges
+                        and c_range, c is ignored
+    c_range: (c_min, c_max) [m/s] of "fixed_distribution".
     speed_file: YAML written by calc_vel_onset.py (nrf5340-ble-time-sync/imu_dataset): lists freq_hz, v_med, v_p25,
     v_p75, valid. Only the valid scales are used, interpolated on log(f); a band centre outside the valid range is an
     error (no extrapolation). Required by "profile" and "distribution".
@@ -74,7 +79,7 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
     out_dir.mkdir(parents=True, exist_ok=True)
 
     edges = None if band_edges is None else tuple(float(e) for e in band_edges)
-    speeds, c_ref = band_speeds(speed_mode, speed_file, edges, c, R, seed)          # (R, K) or None, reference c
+    speeds, c_ref = band_speeds(speed_mode, speed_file, edges, c, R, seed, c_range)  # (R, K) or None, reference c
     if(np.ndim(attenuation) == 0):
         band_att = None
         att = float(attenuation)
@@ -122,6 +127,7 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
             "c": c_ref,
             "speed_mode": speed_mode,
             "speed_file": None if speed_file is None else signal_name(speed_file),
+            "c_range": None if c_range is None else [float(v) for v in c_range],
             "band_edges": None if edges is None else list(edges),
             "decay_exponent": decay_exponent,
             "attenuation": att if band_att is None else list(band_att),
@@ -139,13 +145,14 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
     return out_dir
 
 def band_speeds(speed_mode: str, speed_file: str | Path | None, edges: tuple[float, ...] | None, c: float, R: int,
-                seed: int) -> tuple[np.ndarray | None, float]:
+                seed: int, c_range: tuple[float, float] | None = None) -> tuple[np.ndarray | None, float]:
     """
     Speed of every band for every recording, (R, K), and the reference speed saved as simulation.c (the speed
     used by the localizers that need one):
         "fixed"         (R, K) all c if edges is given, None (no bands) otherwise; reference c
         "profile"       v_med at the band centres, the same for every recording; reference median of v_med
         "distribution"  v_p25 + u * (v_p75 - v_p25), one u per recording; reference median of v_med
+        "fixed_distribution"  c ~ U(c_range) per recording, the same in every band; reference centre of c_range
     The centre of a band is the geometric mean of its edges (the scales of calc_vel_onset.py are log-spaced).
     """
     if(speed_mode not in SPEED_MODES):
@@ -154,6 +161,15 @@ def band_speeds(speed_mode: str, speed_file: str | Path | None, edges: tuple[flo
         if(edges is None):
             return None, float(c)
         return np.full((R, len(edges) - 1), float(c)), float(c)
+    if(speed_mode == "fixed_distribution"):
+        if(edges is None or c_range is None):
+            raise ValueError("speed_mode 'fixed_distribution' needs band_edges and c_range")
+        c_min, c_max = float(c_range[0]), float(c_range[1])
+        if(not 0 < c_min <= c_max):
+            raise ValueError(f"c_range must be 0 < c_min <= c_max, got {c_range}")
+        rng = np.random.default_rng([seed, SPEED_RNG_KEY])
+        c_rec = rng.uniform(c_min, c_max, size=(R, 1))                      # (R, 1) one draw per recording
+        return np.tile(c_rec, (1, len(edges) - 1)), (c_min + c_max) / 2    # (R, K)
 
     if(speed_file is None or edges is None):
         raise ValueError(f"speed_mode {speed_mode!r} needs speed_file and band_edges")

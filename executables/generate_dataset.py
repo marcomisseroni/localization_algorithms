@@ -30,10 +30,13 @@ SIGNAL_POOL = ROOT / "sim" / "test_signals" / "pool"
 #                   (sq4x4_10db = old run at 906 m/s, 300-400 Hz)
 #   "profile"       v_med of SPEED_FILE at the centre of every band, the same for all the recordings -> sq4x4prof_10db
 #   "distribution"  v_p25 + u * (v_p75 - v_p25), u ~ U(0, 1) drawn per recording            -> sq4x4dist_10db
+#   "fixed_distribution"  constant c (no dispersion) drawn per recording, c ~ U(C_RANGE)   -> sq4x4cdist<min>-<max>_..
 # The bands cover only the reliable scales of the file (contiguous valid scales 841.7-2427.3 Hz), the same band of the
 # band-pass filter of configs/default.toml; 8 log-spaced bands, speeds ~860-1375 m/s (v_med)
-SPEED_MODE = "fixed"
-SPEED_TAG = {"fixed": f"c{C:.0f}", "profile": "prof", "distribution": "dist"}
+SPEED_MODE = "fixed_distribution"
+C_RANGE = (850.0, 1200.0)  # [m/s] range of the uniform distribution of "fixed_distribution"
+SPEED_TAG = {"fixed": f"c{C:.0f}", "profile": "prof", "distribution": "dist",
+             "fixed_distribution": f"cdist{C_RANGE[0]:.0f}-{C_RANGE[1]:.0f}"}
 SPEED_FILE = ROOT / "sim" / "speed" / "2026-11-30_12-47-03_802005769_vel_z.yaml"
 BAND_EDGES = np.geomspace(850.0, 2400.0, 9).tolist()
 
@@ -94,7 +97,7 @@ def make_dataset(out_dir: Path, sensor_pos: np.ndarray, source_pos: np.ndarray, 
     # overwrite=True only replaces an interrupted simulation, a complete one is skipped above
     simulate(out_dir, sensor_pos, source_pos, FS, snr_db, room=tuple(ROOM_DIM), seed=seed,
              overwrite=True, signal_pool=SIGNAL_POOL, c=C, speed_mode=SPEED_MODE, speed_file=SPEED_FILE,
-             band_edges=BAND_EDGES, decay_exponent=DECAY_EXPONENT, attenuation=ATTENUATION)
+             band_edges=BAND_EDGES, decay_exponent=DECAY_EXPONENT, attenuation=ATTENUATION, c_range=C_RANGE)
 
 def generate_val_datasets() -> None:
     """
