@@ -40,8 +40,6 @@ pre_margin = 720                # ~94 ms
 
 # Frequency band in which the event is contained
 [band]
-low_cutoff = 1250               # speed profile (sq4x4prof_10db): only the reliable scales of the speed file
-high_cutoff = 1500              # (sim/speed/..._vel_z.yaml, valid 841.7-2427.3 Hz); this band holds only ~12 % of the
-                                # energy of the steps of the pool (~74 % is in 400-850 Hz, unreliable speeds).
-                                # The constant speed run (sq4x4_10db) used 300-400 Hz
+low_cutoff = 850                # speed profile (sq4x4prof_10db): only the reliable scales of the speed file
+high_cutoff = 1250              
 filter_order = 4

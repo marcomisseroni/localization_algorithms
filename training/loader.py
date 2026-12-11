@@ -32,9 +32,11 @@ class FootstepDataset(Dataset):
     Every element is a window of input_size samples of one recording and its target:
     x: (N, input_size) filtered signal of the sensors,
     y: (T, 4) for every frame (1, dx, dy, d / dist_scale) if the frame is active, (0, 0, 0, 0) otherwise.
-    A frame is active if the arrival of at least one step of the recording falls inside it. The arrivals come from
-    the pool.json of the signal pool of the simulation (onset_s of every step + STEP_PEAK_S), so the label does not
-    depend on the band, on the duration of the filtered step or on its amplitude. The propagation delay (at most
+    A frame is active if the arrival of at least one step of the recording falls inside it. The arrivals are read
+    from the field "arrivals" of the recording in dataset.json when present (measured data: sample of the peak of
+    every hit, written by the augmentation script); otherwise from the pool.json of the signal pool of the simulation
+    (onset_s of every step + STEP_PEAK_S, again the peak), so the label does not depend on the band, on the
+    duration of the filtered step or on its amplitude. The propagation delay (at most
     ~6 ms in a 4 x 4 m room at 1000 m/s, 2 % of a frame) is neglected.
     T is the number of frames of the output of the network for an input of input_size samples.
     The windows of a recording start every window_stride samples. With random_offset the first window of every
@@ -94,13 +96,18 @@ class FootstepDataset(Dataset):
 
     def step_arrivals(self, rec: dict, fs: int, pools: dict) -> np.ndarray:
         """
-        Sample index of the arrival of every step of a simulated recording: onset_s + STEP_PEAK_S of the steps of its
-        source signal, read in the pool.json next to the signal (pools: folder -> signals of its pool.json, filled
-        once per pool). Raises an error if the recording has no signal of a pool (e.g. a fixed signal without
-        pool.json), since then the steps are not known.
+        Sample index of the arrival of every step of a recording. If the recording has the field "arrivals" in
+        dataset.json (measured data, sample indices of the peaks of the hits) they are used as they are.
+        Otherwise (simulation): onset_s + STEP_PEAK_S of the steps of its source signal, read in the pool.json next
+        to the signal (pools: folder -> signals of its pool.json, filled once per pool). Raises an error if the
+        recording has neither arrivals nor a signal of a pool (e.g. a fixed signal without pool.json), since then
+        the steps are not known.
         """
+        if("arrivals" in rec):
+            return np.array(rec["arrivals"], dtype=np.int64)                         # (n_steps,)
         if("signal" not in rec):
-            raise ValueError(f"{rec['file']}: no source signal in dataset.json, the step times are not known")
+            raise ValueError(f"{rec['file']}: neither arrivals nor source signal in dataset.json, the step times "
+                             f"are not known")
         signal = Path(rec["signal"])
         signal = signal if signal.is_absolute() else ROOT / signal
         pool_dir = signal.parent

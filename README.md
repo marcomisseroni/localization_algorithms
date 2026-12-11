@@ -18,6 +18,8 @@ venv/bin/python sim/test_signals/make_footstep.py     # footstep WAVs used as so
 
 # 1. datasets: data/training/, data/validation/ and data/test/, one folder per sensor configuration
 venv/bin/python -m executables.generate_dataset
+#    measured hammer hits (data/measured/nn_test_hammer) -> data/{training,validation,test}/hammer/
+venv/bin/python -m executables.augmented_dataset
 
 # 2. one network per configuration: weights in checkpoints/, plots of the training in training/log/
 ./executables/train.sh
@@ -182,7 +184,17 @@ In version 2 there are no `speed_mode`, `speed_file`, `band_edges`, `decay_expon
 (fixed speed, 1 / distance).
 In version 1 (the datasets generated before `signal_pool`) the source WAV is `simulation.signal`, common to all the
 recordings, and the recordings have no `signal`; no code of the project reads these fields.
-Real measurements can be stored in the same format (`"origin": "measured"`, without `simulation`).
+Real measurements can be stored in the same format (`"origin": "measured"`). For training, every measured recording
+needs `"arrivals": [...]`, the sample indices of the peaks of its hits (the labels of the loader, in place of `pool.json`).
+
+### Measured hammer datasets (`executables/augmented_dataset.py`)
+From `data/measured/nn_test_hammer` (77 positions of the 4 x 4 m square, 81 recordings) to
+`data/{training,validation,test}/hammer/`. The distinct source positions are split at random (`SEED`, `N_TEST` = 12,
+`N_VAL` = 6, the other 59 for training): all the recordings of a position go to the same split, since hits at the
+same position are nearly identical. The hits are the peaks of the sum over the sensors of the envelopes of the
+channels filtered zero phase in the `[band]` of `default.toml` (above `HIT_THRESHOLD` x median, at least
+`MIN_HIT_GAP_S` apart), written as `arrivals`; the WAVs are copied unchanged. No augmentation yet (the name of the
+script is kept for it). The header of `dataset.json` also records `source_dataset`, `hit_detection` and `split`.
 
 ### Campaign (`executables/generate_dataset.py`)
 
@@ -324,7 +336,9 @@ prints a line per recording and the statistics of `core/metrics.py`, then calls 
   (30 ms, the real steps are cut 30 ms before their peak) of the steps of the source signal, read in the `pool.json`
   next to it (`sim/test_signals/pool/pool.json`); the propagation delay (at most ~6 ms) is neglected. So the label
   does not depend on the band or on the amplitude of the step (with the old mask of `AmpThr` and 850-2400 Hz only
-  18 % of the steps gave an active frame). A dataset whose recordings have no pool signal cannot be used for training.
+  18 % of the steps gave an active frame). If a recording has the field `arrivals` in `dataset.json` (measured data:
+  sample indices of the peaks of the hits) these are used instead of `pool.json`. A dataset whose recordings have
+  neither `arrivals` nor a pool signal cannot be used for training.
   `output_frames(N, input_size)` gives `T` with a forward pass of the network.
 - `train.py <conf>`: trains on `data/training/<conf>` and validates on `data/validation/<conf>`. Loss: MSE on
   `(dx, dy)` of all the frames + MSE on `d` of the active frames. Adam, early stopping after `patience` epochs without
