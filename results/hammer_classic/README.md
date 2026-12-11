@@ -34,3 +34,18 @@ The relative amplitudes of the 4 channels alone (no timing) localize as well as 
 (delays) do not. 1-NN on a 0.5 m grid cannot go below ~0.5 m (it returns a training position), so the test median
 0.50 m is that floor. Likely the CNN uses mostly the amplitude ratios (kept by the max-abs window normalization):
 not verified on the network itself.
+
+## Delays from the ONSET of the hit (AIC picker per channel, `onset_tdoa.py`, 2026-12-11)
+
+Segment 300 samples before / 60 after the labelled peak, zero-phase band-pass, AIC onset per channel, 6 pair delays.
+
+| Band | Spread at the same position (median / P90) | Spread between positions | kNN val / test (best k) | Grid position + speed val / test |
+|---|---|---|---|---|
+| 100-3500 Hz | 0.23 / 0.76 ms | 3.36 ms | 0.45 / 0.45 m | 0.64 / 0.70 m |
+| 850-2400 Hz | 0.28 / 0.45 ms | 1.62 ms | 0.50 / 0.46 m | 0.46 / 0.69 m |
+| 850-1250 Hz | 1.18 / 1.62 ms | 3.55 ms | 1.00 / 0.71 m | 1.15 / 1.00 m |
+
+The onsets are repeatable in a wide band and localize as well as the amplitudes (kNN at the 0.5 m grid floor), and
+even a straight-path one-speed model gives ~0.65-0.70 m with no training. In 850-1250 Hz the onset is smeared by the
+narrow band (ringing), spread 1.2 ms: the delays are lost there. The correlation of the whole hit (above) is
+dominated by the tail and does not carry them either.

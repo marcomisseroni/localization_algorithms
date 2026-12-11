@@ -1,0 +1,40 @@
+2441 hits, repeatability of the delays at the same position: median std 0.278 ms
+
+[1] one speed 1231 m/s; per-position RMS of the sensor residuals: median 0.24 ms, max 0.71 ms
+    corr(residual RMS, distance to nearest sensor) = -0.61, corr(residual RMS, distance to wall) = -0.48
+    worst positions: (4.0,3.5) 0.71, (4.0,0.5) 0.63, (0.0,0.5) 0.63, (0.5,0.0) 0.59, (3.5,0.0) 0.58, (3.5,4.0) 0.54
+    S1: corr(residual of S1, distance to S1) = +0.14
+    S2: corr(residual of S2, distance to S2) = -0.08
+    S3: corr(residual of S3, distance to S3) = +0.07
+    S4: corr(residual of S4, distance to S4) = -0.10
+
+[2/3a] travel-time models calibrated on TRAINING hits only; localization of validation / test hits
+  one speed (all hits)             train-fit RMS 0.780 ms , c 1218 m/s
+     val median 0.56 P90 0.80 | test median 0.41 P90 0.68 <0.5 m 61 % | per-position residual RMS 0.490 ms, neighbours 0.5/1/2/3-6 m: 0.36 / 0.43 / 0.56 / 0.71
+  one speed (far hits)             train-fit RMS 0.421 ms , c 1496 m/s
+     val median 0.41 P90 0.71 | test median 0.40 P90 0.71 <0.5 m 59 % | per-position residual RMS 0.567 ms, neighbours 0.5/1/2/3-6 m: 0.34 / 0.40 / 0.54 / 0.77
+  elliptic anisotropy              train-fit RMS 0.774 ms ratio 0.95, slow axis 53 deg, c 1220 m/s
+     val median 0.55 P90 0.78 | test median 0.42 P90 0.67 <0.5 m 61 % | per-position residual RMS 0.478 ms, neighbours 0.5/1/2/3-6 m: 0.36 / 0.42 / 0.55 / 0.71
+  elliptic anisotropy (far hits)   train-fit RMS 0.397 ms ratio 1.15, slow axis 165 deg, c 1507 m/s
+     val median 0.34 P90 0.69 | test median 0.42 P90 0.71 <0.5 m 62 % | per-position residual RMS 0.570 ms, neighbours 0.5/1/2/3-6 m: 0.35 / 0.41 / 0.49 / 0.81
+  speed vs distance t(d)           train-fit RMS 0.686 ms 
+     val median 0.41 P90 0.60 | test median 0.30 P90 0.67 <0.5 m 77 % | per-position residual RMS 0.298 ms, neighbours 0.5/1/2/3-6 m: 0.32 / 0.34 / 0.38 / 0.39
+     apparent speed (slope) per segment: 0.5-1.0 m 326, 1.0-1.5 m 531, 1.5-2.0 m 1482, 2.0-2.5 m 1424, 2.5-3.0 m 1424, 3.0-3.5 m 1638, 3.5-4.0 m 1638, 4.0-4.5 m 1479, 4.5-5.0 m 1479, 5.0-5.5 m -17736
+  anisotropy + t(d)                train-fit RMS 0.679 ms ratio 1.10, slow axis 150 deg
+     val median 0.34 P90 0.64 | test median 0.32 P90 0.86 <0.5 m 72 % | per-position residual RMS 0.279 ms, neighbours 0.5/1/2/3-6 m: 0.31 / 0.33 / 0.37 / 0.36
+     apparent speed (slope) per segment: 0.5-1.0 m 307, 1.0-1.5 m 549, 1.5-2.0 m 1447, 2.0-2.5 m 1400, 2.5-3.0 m 1400, 3.0-3.5 m 1659, 3.5-4.0 m 1659, 4.0-4.5 m 1543, 4.5-5.0 m 1543, 5.0-5.5 m 7481
+
+  speed per pair, hits far from every sensor (pairs along x: S1-S2, S3-S4; along y: S1-S4, S2-S3):
+   S1-S2 1685, S1-S3 1490, S1-S4 1307, S2-S3 1440, S2-S4 1525, S3-S4 1600
+
+[3b] speed per frequency band, hits far from every sensor (> 1.5 m)
+   850-1200 Hz: onset 942 m/s (RMS 1.77 ms), envelope peak 1908 m/s (RMS 1.85 ms)
+   1200-1700 Hz: onset 1004 m/s (RMS 1.36 ms), envelope peak 3101 m/s (RMS 1.34 ms)
+   1700-2400 Hz: onset 1005 m/s (RMS 1.06 ms), envelope peak 3456 m/s (RMS 1.54 ms)
+   2400-3400 Hz: onset 2097 m/s (RMS 3.35 ms), envelope peak 1787 m/s (RMS 1.75 ms)
+   envelope speed ~ f^-0.03 (thin plate bending waves: f^0.5)
+
+[4] amplitude vs distance (clipped channels excluded): A_dB = source + gain_k - 20 n log10 d - 8.69 a d
+   350-650 Hz: gains per sensor [-0.4  1.7  0.2 -1.6] dB, spreading n = 2.07, attenuation a = -0.318 /m, residual RMS 2.4 dB
+   850-2400 Hz: gains per sensor [ 1.8  0.4 -0.3 -2. ] dB, spreading n = 2.30, attenuation a = -0.054 /m, residual RMS 3.1 dB
+   clipped channels: 107 of 9764; 23 % of the channels with the source < 0.75 m

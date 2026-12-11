@@ -1,0 +1,13 @@
+7479 pairs with both sensors >= 2.0 m, |d_j - d_i| 0.44-2.47 m
+      300 Hz: phase speed   950 m/s, coherence 0.59
+      398 Hz: phase speed  1040 m/s, coherence 0.52
+      502 Hz: phase speed  1210 m/s, coherence 0.42
+      600 Hz: phase speed  1410 m/s, coherence 0.17
+      802 Hz: phase speed  1760 m/s, coherence 0.17
+      998 Hz: phase speed  2170 m/s, coherence 0.16
+     1252 Hz: phase speed  2020 m/s, coherence 0.10
+     1500 Hz: phase speed   210 m/s, coherence 0.10
+     2002 Hz: phase speed  1370 m/s, coherence 0.12
+     2498 Hz: phase speed   750 m/s, coherence 0.11
+     3000 Hz: phase speed   300 m/s, coherence 0.05
+   fit on coherence > 0.3: c ~ f^0.52 (bending waves in a thin plate: f^0.5)

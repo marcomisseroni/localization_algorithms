@@ -41,5 +41,5 @@ pre_margin = 720                # ~94 ms
 # Frequency band in which the event is contained
 [band]
 low_cutoff = 850                # speed profile (sq4x4prof_10db): only the reliable scales of the speed file
-high_cutoff = 1250              
+high_cutoff = 2400              
 filter_order = 4
