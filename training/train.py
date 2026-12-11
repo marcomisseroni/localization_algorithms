@@ -151,7 +151,8 @@ def main() -> None:
     T = output_frames(N, train_conf["window"]["input_size"])
     train_dataset = FootstepDataset(train_dir, train_conf["window"]["input_size"], 
                                                   train_conf["window"]["window_stride"],
-                                                  train_conf["window"]["dist_scale"], T, def_conf, random_offset=True, seed=train_conf["training"]["seed"])
+                                                  train_conf["window"]["dist_scale"], T, def_conf, random_offset=True, seed=train_conf["training"]["seed"],
+                                                  noise=train_conf.get("augmentation"))
     val_dataset = FootstepDataset(val_dir, train_conf["window"]["input_size"], 
                                                       train_conf["window"]["val_stride"],
                                                       train_conf["window"]["dist_scale"], T, def_conf, random_offset=False, seed=train_conf["training"]["seed"])
@@ -220,6 +221,9 @@ def main() -> None:
                     "hop": def_conf["stream"]["hop"],
                 },
                 "configuration": args.configuration,
+                "dropout": train_conf["training"]["dropout"],
+                "weight_decay": train_conf["training"]["weight_decay"],
+                "augmentation": train_conf.get("augmentation"),
                 "epoch": epoch + 1,
                 "val_loss": val_loss,
             }, tmp_path)

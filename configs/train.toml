@@ -36,5 +36,14 @@ min_lr = 0                      # lower bound for the learning rate
 bce_weight = 0.2                # weight of the detection loss (binary cross entropy on the logit)
 mse_weight = 0.8                # weight of the position loss (Euclidean error on the frames with a step)
 
+# Data augmentation of the training windows only (training/loader.py, FootstepDataset noise)
+[augmentation]
+noise_prob = 0.5                # probability that a window gets noise: the other windows stay clean
+snr_db_min = -5.0               # [dB] SNR of the added noise, uniform in [snr_db_min, snr_db_max]: power of the
+snr_db_max = 5.0                # strongest sensor of the WHOLE window / power of the noise (band-pass Gaussian, same
+                                # band of default.toml). A hit is short, so the SNR on the hit (0.16 s) is ~6.6 dB
+                                # higher: -5 / 5 dB here = ~1.6 / 11.6 dB on the hit (the hammer hits already have
+                                # ~10 dB in 850-1250 Hz); relative amplitude of a sensor changed by ~1-2.5 dB (median)
+
 [output]
 checkpoint_dir = "checkpoints"  # best weights and metadata of every configuration in <checkpoint_dir>/<configuration>.pt

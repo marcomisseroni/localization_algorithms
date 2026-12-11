@@ -339,6 +339,11 @@ prints a line per recording and the statistics of `core/metrics.py`, then calls 
   18 % of the steps gave an active frame). If a recording has the field `arrivals` in `dataset.json` (measured data:
   sample indices of the peaks of the hits) these are used instead of `pool.json`. A dataset whose recordings have
   neither `arrivals` nor a pool signal cannot be used for training.
+  Training only, with `[augmentation]` of `train.toml`: with probability `noise_prob` a window gets white Gaussian
+  noise, independent per sensor, band-pass filtered in the band of `default.toml` and scaled by one factor for all
+  the sensors to an SNR uniform in [`snr_db_min`, `snr_db_max`] (power of the strongest sensor of the whole window /
+  power of the noise; on the hit itself the SNR is ~6.6 dB higher). Seeded with (seed, epoch, window): reproducible
+  and different in every worker. Targets unchanged.
   `output_frames(N, input_size)` gives `T` with a forward pass of the network.
 - `train.py <conf>`: trains on `data/training/<conf>` and validates on `data/validation/<conf>`. Loss: MSE on
   `(dx, dy)` of all the frames + MSE on `d` of the active frames. AdamW (`weight_decay`), dropout of conv blocks and
@@ -383,6 +388,7 @@ argument.
 | `[data]` | `train_dir`, `val_dir`: folders with one subfolder per configuration |
 | `[window]` | `input_size` (multiple of 2400), `window_stride`, `val_stride`, `dist_scale` [m] |
 | `[training]` | `batch_size`, `lr` (AdamW), `weight_decay`, `dropout`, `max_epochs`, `patience` (early stopping), `seed` |
+| `[augmentation]` | `noise_prob`, `snr_db_min`, `snr_db_max`: noise added to the training windows |
 | `[output]` | `checkpoint_dir`: weights in `<checkpoint_dir>/<conf>.pt` |
 
 ## Adding an algorithm

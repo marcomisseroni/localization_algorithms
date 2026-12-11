@@ -6,6 +6,7 @@ import tomllib
 import json
 
 from pathlib import Path
+from scipy import signal as sps
 from torch.utils.data import Dataset
 from localization.cnn_attention import SELDNet, encode_pos, normalize_input
 from core.data import Sample
@@ -18,6 +19,7 @@ CACHE_INFO = "cache.json"       # parameters the cache was computed with and len
 POOL_INFO = "pool.json"         # parameters of the walks of a signal pool (make_footstep.py), next to its WAVs
 STEP_PEAK_S = 0.03              # [s] peak of a step after its onset_s in pool.json: the real steps are cut 30 ms
                                 # before their peak (PRE_S of generate_wav.py, nrf5340-ble-time-sync/imu_dataset)
+NOISE_MARGIN = 1000             # [samples] transient of the band-pass filter of the generated noise, discarded
 
 class FootstepDataset(Dataset):
     """
@@ -43,9 +45,16 @@ class FootstepDataset(Dataset):
     recording starts at a random sample in [0, window_stride), drawn with a generator initialized with seed;
     make_windows() draws new offsets, so that calling it at every epoch the network sees all the starting points
     over the training with fewer windows per epoch. Without random_offset (validation) the windows are always the same.
+    noise (training only, None = off): dict with noise_prob, snr_db_min, snr_db_max ([augmentation] of train.toml).
+    With probability noise_prob a window gets white Gaussian noise, independent per sensor, band-pass filtered in the
+    band of def_toml (the cached signals are already filtered) and scaled by one factor for all the sensors so that
+    power of the strongest sensor of the window / mean power of the noise = SNR, uniform in [snr_db_min, snr_db_max]
+    dB. The noise of window k at epoch e is drawn from a generator seeded with (seed, e, k): reproducible and
+    different in every DataLoader worker. The targets do not change.
     """
     def __init__(self, data_dir: Path, input_size: int, window_stride: int,
-            dist_scale: float, T: int, def_toml: dict, random_offset: bool = False, seed: int = 0):
+            dist_scale: float, T: int, def_toml: dict, random_offset: bool = False, seed: int = 0,
+            noise: dict | None = None):
         super().__init__()
         self.input_size = input_size
         self.dist_scale = dist_scale
@@ -62,6 +71,15 @@ class FootstepDataset(Dataset):
         self.rng = np.random.default_rng(seed)
         self.random_offset = random_offset
         self.window_stride = window_stride
+        self.seed = seed
+        self.epoch = -1         # number of calls of make_windows() - 1, part of the seed of the noise
+        self.noise = noise
+        if(self.noise is not None):
+            band = def_toml["band"]
+            with open(data_dir / "dataset.json", "r") as f:
+                fs = json.load(f)["fs"]
+            self.noise_sos = sps.butter(band["filter_order"], [band["low_cutoff"], band["high_cutoff"]],
+                                        btype="bandpass", fs=fs, output="sos")
 
         if(not (data_dir / "dataset.json").is_file()):
             raise FileNotFoundError(f"{data_dir} is not a dataset: dataset.json not found")
@@ -75,6 +93,7 @@ class FootstepDataset(Dataset):
         training), otherwise at 0.
         """
         self.windows = []
+        self.epoch += 1
         for r, L in enumerate(self.lengths):
             offset = int(self.rng.integers(self.window_stride)) if self.random_offset else 0
             for start in range(offset, L - self.input_size + 1, self.window_stride):
@@ -195,7 +214,10 @@ class FootstepDataset(Dataset):
         r, start = self.windows[k]
         # Memory maps: only the samples of the window are read from disk
         signal = np.load(self.cache_dir / f"{self.rec_names[r]}_signal.npy", mmap_mode="r")    # (N, L)
-        x = normalize_input(signal[:, start:start + self.input_size])          # (N, input_size) same normalization of CNNAttention
+        x = signal[:, start:start + self.input_size]                            # (N, input_size)
+        if(self.noise is not None):
+            x = self.add_noise(x, k)
+        x = normalize_input(x)                                                  # (N, input_size) same normalization of CNNAttention
         # Frame t covers the samples [start + t * frame_size, start + (t + 1) * frame_size): active if a step arrives in it
         t_arr = (self.arrivals[r] - start) // self.frame_size                   # frame of every arrival (any integer)
         frame_active = np.zeros(self.T, dtype=bool)                            # (T,)
@@ -205,6 +227,22 @@ class FootstepDataset(Dataset):
             y[t, 1:] = encode_pos(self.source_pos[r], frame_active[t], self.arr_center[r], self.dist_scale)
             y[t, 0] = frame_active[t]
         return torch.from_numpy(x), torch.from_numpy(y).float()                # (N, input_size), (T, 4)
+
+    def add_noise(self, x: np.ndarray, k: int) -> np.ndarray:
+        """
+        Window x (N, input_size) with band-pass Gaussian noise at a random SNR, with probability noise["noise_prob"]
+        (see the class docstring); x unchanged otherwise.
+        """
+        rng = np.random.default_rng((self.seed, self.epoch, k))
+        if(rng.random() >= self.noise["noise_prob"]):
+            return x
+        n = rng.standard_normal((x.shape[0], self.input_size + NOISE_MARGIN))  # (N, input_size + NOISE_MARGIN)
+        n = sps.sosfilt(self.noise_sos, n, axis=1)[:, NOISE_MARGIN:]            # (N, input_size)
+        snr_db = rng.uniform(self.noise["snr_db_min"], self.noise["snr_db_max"])
+        p_signal = np.max(np.mean(np.square(x, dtype=np.float64), axis=1))      # strongest sensor
+        p_noise = np.mean(np.square(n))
+        scale = np.sqrt(p_signal / (p_noise * 10 ** (snr_db / 10)))
+        return (x + scale * n).astype(np.float32)                              # (N, input_size)
 
 def output_frames(N: int, input_size: int) -> int:
     """

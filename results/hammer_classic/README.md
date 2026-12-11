@@ -19,3 +19,18 @@ parameters gives one long event per recording on these data (12 estimates in tot
 In the grid search the best speed is often at the limits of the range (800 or 2000 m/s): the delays are not
 explained by straight paths at one speed. In 850-1250 Hz the correlation is also ambiguous (peaks every ~1 ms,
 delays up to ~5 ms). No delay-based method goes below ~1 m median; the CNN (0.76 m) is better than all of them.
+
+## Fingerprinting (kNN on the training hits, 2026-12-11)
+
+| Features | Band | Validation median | Test median |
+|---|---|---|---|
+| GCC / GCC-PHAT of the 6 pairs, cosine (`knn_fingerprint.py`), best k | 850-2400 | 1.26 m | 1.33 m |
+| same | 850-1250 | 1.80 m | 1.70 m |
+| log RMS of the 4 channels minus their mean, 4 numbers (`knn_amplitude.py`), k = 1 | 850-1250 | 0.71 m | 0.50 m |
+| log peak of the 4 channels, k = 1 | 850-1250 | 1.00 m | 0.71 m |
+| CNN first run / with dropout 0.2 + weight decay 1e-2 | 850-1250 | 0.85 / 0.72 m | 0.76 m / - |
+
+The relative amplitudes of the 4 channels alone (no timing) localize as well as the CNN; the correlation shapes
+(delays) do not. 1-NN on a 0.5 m grid cannot go below ~0.5 m (it returns a training position), so the test median
+0.50 m is that floor. Likely the CNN uses mostly the amplitude ratios (kept by the max-abs window normalization):
+not verified on the network itself.
