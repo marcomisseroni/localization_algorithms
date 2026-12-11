@@ -21,7 +21,11 @@ dist_scale = 4.0                # [m] the distance target is d / dist_scale: in 
 
 [training]
 batch_size = 128
-lr = 1e-3                       # learning rate of Adam
+lr = 1e-3                       # learning rate of AdamW
+weight_decay = 1e-2             # weight decay of AdamW (decoupled from the gradient), shrinks the weights at every step
+                                # against the memorization of the training positions (1e-2 = PyTorch default of AdamW)
+dropout = 0.2                   # dropout probability of the conv blocks (feature maps) and of the attention weights;
+                                # only in training, off in eval() (was fixed at 0.05)
 max_epochs = 400
 patience = 40                  # early stopping: epochs without improvement of the validation loss
 seed = 0

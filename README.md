@@ -341,7 +341,8 @@ prints a line per recording and the statistics of `core/metrics.py`, then calls 
   neither `arrivals` nor a pool signal cannot be used for training.
   `output_frames(N, input_size)` gives `T` with a forward pass of the network.
 - `train.py <conf>`: trains on `data/training/<conf>` and validates on `data/validation/<conf>`. Loss: MSE on
-  `(dx, dy)` of all the frames + MSE on `d` of the active frames. Adam, early stopping after `patience` epochs without
+  `(dx, dy)` of all the frames + MSE on `d` of the active frames. AdamW (`weight_decay`), dropout of conv blocks and
+  attention weights (`dropout`, off in eval), early stopping after `patience` epochs without
   improvement of the validation loss. The best weights are written in `checkpoints/<conf>.tmp.pt`, renamed to
   `<conf>.pt` at the end, with `N`, `fs`, `input_size`, `T`, `labels` (`step_onset`), `dist_scale`, `input_norm`,
   `sensor_pos` and `data_params` (band, hop). Every epoch it also computes on the validation set the detection precision,
@@ -381,7 +382,7 @@ argument.
 |---|---|
 | `[data]` | `train_dir`, `val_dir`: folders with one subfolder per configuration |
 | `[window]` | `input_size` (multiple of 2400), `window_stride`, `val_stride`, `dist_scale` [m] |
-| `[training]` | `batch_size`, `lr` (Adam), `max_epochs`, `patience` (early stopping), `seed` |
+| `[training]` | `batch_size`, `lr` (AdamW), `weight_decay`, `dropout`, `max_epochs`, `patience` (early stopping), `seed` |
 | `[output]` | `checkpoint_dir`: weights in `<checkpoint_dir>/<conf>.pt` |
 
 ## Adding an algorithm

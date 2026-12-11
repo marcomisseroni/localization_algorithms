@@ -162,8 +162,8 @@ def main() -> None:
     val_dataloader = DataLoader(val_dataset, train_conf["training"]["batch_size"], False, 
                                 num_workers=NUM_WORKERS_VAL, persistent_workers=False)
     torch.manual_seed(train_conf["training"]["seed"])
-    seld_net = SELDNet(N).to(device)
-    optimizer = torch.optim.Adam(seld_net.parameters(), lr=train_conf["training"]["lr"])
+    seld_net = SELDNet(N, train_conf["training"]["dropout"]).to(device)
+    optimizer = torch.optim.AdamW(seld_net.parameters(), lr=train_conf["training"]["lr"], weight_decay=train_conf["training"]["weight_decay"])
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, factor=train_conf["training"]["factor"],
                                                            patience=train_conf["training"]["patience_lr"], 
                                                            min_lr=train_conf["training"]["min_lr"])

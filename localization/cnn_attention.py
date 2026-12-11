@@ -38,11 +38,12 @@ class ConvBlock(nn.Module):
 class Attention(nn.Module):
     """
     Block composed by multi-head attention and add plus layer norm.
+    p_drop: dropout of the attention weights (nn.MultiheadAttention), not of its output.
     """
-    def __init__(self, att_size, num_heads):
+    def __init__(self, att_size: int, num_heads: int, p_drop: float):
         super().__init__()
 
-        self.at = nn.MultiheadAttention(embed_dim=att_size, num_heads=num_heads, batch_first=True, dropout=0.05)
+        self.at = nn.MultiheadAttention(embed_dim=att_size, num_heads=num_heads, batch_first=True, dropout=p_drop)
         self.ln = nn.LayerNorm(att_size)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -70,8 +71,10 @@ def init_weights(layer: nn.Module) -> None:
 class SELDNet(nn.Module):
     """
     Network class used by the localizer.
+    dropout: probability of the dropout of the conv blocks and of the attention weights, set by train.py from
+    train.toml. It acts only in training (off in eval()), so the default is enough for inference.
     """
-    def __init__(self, in_size: int):
+    def __init__(self, in_size: int, dropout: float = 0.05):
         super().__init__()
         # (out_ch, pool, stride, kernel), output shape of each block for input (B, in_size, L)
         CONV_PARAMS = [
@@ -84,13 +87,13 @@ class SELDNet(nn.Module):
         ch = in_size
         for out_ch, pool, stride, kernel in CONV_PARAMS:
             blocks.append(ConvBlock(in_size=ch, out_conv_size=out_ch, pooling_size=pool, stride=stride,
-                                    kernel_size=kernel, alpha=1, p_drop=0.05))
+                                    kernel_size=kernel, alpha=1, p_drop=dropout))
             ch = out_ch
         self.conv_blocks = nn.Sequential(*blocks)
         
         blocks = []
         for i in range(4):
-            blocks.append(Attention(128, 8))
+            blocks.append(Attention(128, 8, dropout))
         self.att_blocks = nn.Sequential(*blocks)
 
         blocks = []
