@@ -45,16 +45,22 @@ class FootstepDataset(Dataset):
     recording starts at a random sample in [0, window_stride), drawn with a generator initialized with seed;
     make_windows() draws new offsets, so that calling it at every epoch the network sees all the starting points
     over the training with fewer windows per epoch. Without random_offset (validation) the windows are always the same.
-    noise (training only, None = off): dict with noise_prob, snr_db_min, snr_db_max ([augmentation] of train.toml).
-    With probability noise_prob a window gets white Gaussian noise, independent per sensor, band-pass filtered in the
-    band of def_toml (the cached signals are already filtered) and scaled by one factor for all the sensors so that
-    power of the strongest sensor of the window / mean power of the noise = SNR, uniform in [snr_db_min, snr_db_max]
-    dB. The noise of window k at epoch e is drawn from a generator seeded with (seed, e, k): reproducible and
-    different in every DataLoader worker. The targets do not change.
+    augmentation (training only, None = off): [augmentation] of train.toml, two independent parts applied in this
+    order, both with targets unchanged:
+    - gain (gain_prob, gain_db_max, missing = off): with probability gain_prob every sensor of the window is
+      multiplied by its own random gain, uniform in [-gain_db_max, gain_db_max] dB. The ratios of the amplitudes
+      between the sensors become unreliable, while the delays do not change: the network has to use the delays.
+    - noise (noise_prob, snr_db_min, snr_db_max): with probability noise_prob a window gets white Gaussian noise,
+      independent per sensor, band-pass filtered in the band of def_toml (the cached signals are already filtered)
+      and scaled by one factor for all the sensors so that power of the strongest sensor of the window / mean power
+      of the noise = SNR, uniform in [snr_db_min, snr_db_max] dB.
+    The draws of window k at epoch e come from generators seeded with (seed, e, k) for the noise and
+    (seed, e, k, 1) for the gain: reproducible, different in every DataLoader worker, and the noise is the same
+    with and without the gain.
     """
     def __init__(self, data_dir: Path, input_size: int, window_stride: int,
             dist_scale: float, T: int, def_toml: dict, random_offset: bool = False, seed: int = 0,
-            noise: dict | None = None):
+            augmentation: dict | None = None):
         super().__init__()
         self.input_size = input_size
         self.dist_scale = dist_scale
@@ -72,8 +78,10 @@ class FootstepDataset(Dataset):
         self.random_offset = random_offset
         self.window_stride = window_stride
         self.seed = seed
-        self.epoch = -1         # number of calls of make_windows() - 1, part of the seed of the noise
-        self.noise = noise
+        self.epoch = -1         # number of calls of make_windows() - 1, part of the seed of the augmentation
+        aug = augmentation if augmentation is not None else {}
+        self.noise = aug if aug.get("noise_prob", 0.0) > 0 else None
+        self.gain = aug if aug.get("gain_prob", 0.0) > 0 and aug.get("gain_db_max", 0.0) > 0 else None
         if(self.noise is not None):
             band = def_toml["band"]
             with open(data_dir / "dataset.json", "r") as f:
@@ -215,6 +223,8 @@ class FootstepDataset(Dataset):
         # Memory maps: only the samples of the window are read from disk
         signal = np.load(self.cache_dir / f"{self.rec_names[r]}_signal.npy", mmap_mode="r")    # (N, L)
         x = signal[:, start:start + self.input_size]                            # (N, input_size)
+        if(self.gain is not None):
+            x = self.add_gain(x, k)
         if(self.noise is not None):
             x = self.add_noise(x, k)
         x = normalize_input(x)                                                  # (N, input_size) same normalization of CNNAttention
@@ -227,6 +237,17 @@ class FootstepDataset(Dataset):
             y[t, 1:] = encode_pos(self.source_pos[r], frame_active[t], self.arr_center[r], self.dist_scale)
             y[t, 0] = frame_active[t]
         return torch.from_numpy(x), torch.from_numpy(y).float()                # (N, input_size), (T, 4)
+
+    def add_gain(self, x: np.ndarray, k: int) -> np.ndarray:
+        """
+        Window x (N, input_size) with every sensor multiplied by its own random gain in [-gain_db_max, gain_db_max] dB,
+        with probability gain["gain_prob"] (see the class docstring); x unchanged otherwise.
+        """
+        rng = np.random.default_rng((self.seed, self.epoch, k, 1))
+        if(rng.random() >= self.gain["gain_prob"]):
+            return x
+        g_db = rng.uniform(-self.gain["gain_db_max"], self.gain["gain_db_max"], size=x.shape[0])   # (N,)
+        return (x * 10 ** (g_db[:, None] / 20)).astype(np.float32)             # (N, input_size)
 
     def add_noise(self, x: np.ndarray, k: int) -> np.ndarray:
         """

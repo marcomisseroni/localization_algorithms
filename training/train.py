@@ -152,7 +152,7 @@ def main() -> None:
     train_dataset = FootstepDataset(train_dir, train_conf["window"]["input_size"], 
                                                   train_conf["window"]["window_stride"],
                                                   train_conf["window"]["dist_scale"], T, def_conf, random_offset=True, seed=train_conf["training"]["seed"],
-                                                  noise=train_conf.get("augmentation"))
+                                                  augmentation=train_conf.get("augmentation"))
     val_dataset = FootstepDataset(val_dir, train_conf["window"]["input_size"], 
                                                       train_conf["window"]["val_stride"],
                                                       train_conf["window"]["dist_scale"], T, def_conf, random_offset=False, seed=train_conf["training"]["seed"])

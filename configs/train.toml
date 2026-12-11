@@ -36,9 +36,14 @@ min_lr = 0                      # lower bound for the learning rate
 bce_weight = 0.2                # weight of the detection loss (binary cross entropy on the logit)
 mse_weight = 0.8                # weight of the position loss (Euclidean error on the frames with a step)
 
-# Data augmentation of the training windows only (training/loader.py, FootstepDataset noise)
+# Data augmentation of the training windows only (training/loader.py, FootstepDataset): first gain, then noise
 [augmentation]
-noise_prob = 0.5                # probability that a window gets noise: the other windows stay clean
+gain_prob = 1.0                 # probability that a window gets a random gain per sensor (0 = off)
+gain_db_max = 15.0              # [dB] gain of every sensor uniform in [-gain_db_max, gain_db_max], independent per
+                                # sensor: the amplitude ratios become unreliable, the delays do not change. kNN on the
+                                # relative channel amplitudes of the hammer (850-2400 Hz) with this jitter on training:
+                                # test median 0.50 / 0.47 / 0.67 / 0.71 / 0.90 m for 0 / 6 / 10 / 15 / 20 dB
+noise_prob = 0.0                # probability that a window gets noise: the other windows stay clean (0 = off)
 snr_db_min = -5.0               # [dB] SNR of the added noise, uniform in [snr_db_min, snr_db_max]: power of the
 snr_db_max = 5.0                # strongest sensor of the WHOLE window / power of the noise (band-pass Gaussian, same
                                 # band of default.toml). A hit is short, so the SNR on the hit (0.16 s) is ~6.6 dB
