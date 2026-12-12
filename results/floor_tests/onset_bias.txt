@@ -1,0 +1,10 @@
+peak / background per channel [dB], median: 0-1 m 61, 1-1.5 m 59, 1.5-2 m 51, 2-3 m 38, 3-4 m 33, 4-6 m 29
+t(d) - t(2 m) [ms] fitted on training at d = 0.5 / 1 / 1.5 / 2 / 3 / 4 / 5 m; at 1500 m/s: -1.00 / -0.67 / -0.33 / +0.00 / +0.67 / +1.33 / +2.00
+zero-phase + AIC                 t(d): -2.81 / -1.28 / -0.34 / +0.00 / +0.70 / +1.31 / +1.99 | spread 0.28 ms | one speed  1218 m/s: test 0.41 (P90 0.68) m | t(d): test 0.30 (P90 0.67) m
+zero-phase + AIC, equal SNR      t(d): -1.28 / -0.08 / +0.15 / +0.00 / +0.32 / +0.79 / +1.48 | spread 0.34 ms | one speed  2419 m/s: test 0.56 (P90 1.13) m | t(d): test 0.70 (P90 1.72) m
+zero-phase + threshold 0.1       t(d): +0.48 / +0.95 / +1.19 / +0.00 / +0.53 / -0.90 / -2.37 | spread 2.48 ms | one speed -1249 m/s: test 1.79 (P90 3.24) m | t(d): test 1.92 (P90 3.00) m
+zero-phase + threshold 0.3       t(d): -1.67 / -0.46 / +0.65 / +0.00 / -0.02 / +0.54 / +1.16 | spread 0.37 ms | one speed  2986 m/s: test 1.03 (P90 2.12) m | t(d): test 1.13 (P90 2.60) m
+causal + AIC                     t(d): -1.24 / -0.73 / -0.30 / +0.00 / +0.60 / +1.19 / +1.81 | spread 0.22 ms | one speed  1593 m/s: test 0.29 (P90 0.71) m | t(d): test 0.29 (P90 0.74) m
+causal + AIC, equal SNR          t(d): -1.19 / -0.09 / +0.24 / +0.00 / +0.34 / +0.82 / +1.36 | spread 0.33 ms | one speed  2539 m/s: test 0.58 (P90 1.14) m | t(d): test 0.72 (P90 1.46) m
+causal + threshold 0.1           t(d): +0.11 / +0.90 / +1.31 / +0.00 / +0.34 / -1.97 / -3.06 | spread 3.02 ms | one speed  -900 m/s: test 1.36 (P90 2.19) m | t(d): test 1.57 (P90 2.46) m
+causal + threshold 0.3           t(d): -1.84 / -0.65 / +0.56 / +0.00 / -0.14 / +0.44 / +1.04 | spread 0.38 ms | one speed  3010 m/s: test 1.24 (P90 2.21) m | t(d): test 1.46 (P90 2.86) m

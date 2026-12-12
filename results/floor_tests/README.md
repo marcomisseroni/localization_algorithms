@@ -1,5 +1,9 @@
 # Floor tests on the hammer hits (2026-12-11, `floor_tests.py`, `repeated_position.py`, output in `output.txt`)
 
+> **Correction (2026-12-12):** the onsets here use a zero-phase filter (`sosfiltfilt`), which rings before the hit on the
+> strong near channels and moves their onset earlier. The dependence of the speed on the distance is an artifact of it.
+> With a causal filter one constant speed (1593 m/s) is enough: see "Causal filter" in `results/floor_tests/README.md`.
+
 Onset delays (AIC, 850-2400 Hz) of all 2441 hammer hits, 77 positions. No training. Models calibrated on the
 training positions only and tested by localizing (grid search) the validation / test positions.
 Repeatability of the delays at the same position: 0.28 ms.
@@ -52,3 +56,23 @@ of the phases is computed over all pairs as a function of a trial speed.
 - Decay: 350-650 Hz, n = 2.07 with a = -0.32 /m; 850-2400 Hz, n = 2.30 with a = -0.05 /m. Model residual 2.4-3.1 dB.
   The decay is much steeper than the sim assumption (decay_exponent 0.5, attenuation 0.32 /m).
 - Clipping: 107 of 9764 channels are clipped (full scale ~3.9), 23 % of the channels with the source < 0.75 m.
+
+## Causal filter (`onset_bias.py`, `causal_residual.py`, outputs in the `.txt` files)
+Same hits, AIC onsets in 850-2400 Hz, models fitted on training. t(d) - t(2 m) in ms:
+
+| Filter | 0.5 m | 1 m | 1.5 m | 3 m | 4 m | 5 m |
+|---|---|---|---|---|---|---|
+| zero-phase | -2.81 | -1.28 | -0.34 | +0.70 | +1.31 | +1.99 |
+| causal | -1.24 | -0.73 | -0.30 | +0.60 | +1.19 | +1.81 |
+| constant 1500 m/s | -1.00 | -0.67 | -0.33 | +0.67 | +1.33 | +2.00 |
+
+| Model | Val median / P90 | Test median / P90 | Residual per position (RMS) |
+|---|---|---|---|
+| zero-phase, one speed 1218 m/s | 0.56 / 0.80 m | 0.41 / 0.68 m | 0.49 ms |
+| zero-phase, t(d) | 0.41 / 0.60 m | 0.30 / 0.67 m | 0.30 ms |
+| **causal, one speed 1593 m/s** | **0.29 / 0.54 m** | **0.29 / 0.71 m** | 0.31 ms |
+| causal, t(d) | 0.27 / 0.53 m | 0.29 / 0.74 m | 0.30 ms |
+
+Delay spread at the same position 0.22 ms (zero-phase 0.28). The ~0.3 ms residual per position remains with the causal
+filter. Equal-SNR noise and threshold pickers are worse (bias or large spread). `noise_vs_cues.py` and
+`tilt_delay_check.py` in `results/hammer_ablation/` also use the zero-phase filter: not redone with the causal one.

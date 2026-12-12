@@ -31,6 +31,10 @@ def modify(x: np.ndarray, mode: str, rng: np.random.Generator, sos_band: tuple) 
     """
     if(mode == "none"):
         return x
+    if("+" in mode):                    # several changes in sequence, e.g. equal_amp+shift_40
+        for m in mode.split("+"):
+            x = modify(x, m, rng, sos_band)
+        return x
     if(mode == "equal_amp"):
         from scipy import signal
         sos = signal.butter(sos_band[2], sos_band[:2], "bandpass", fs=7680, output="sos")
@@ -51,7 +55,7 @@ def main() -> None:
     modes = sys.argv[1:] if len(sys.argv) > 1 else ["none", "equal_amp", "shift_10", "shift_40", "perm"]
     for mode in modes:
         rng = np.random.default_rng(SEED)
-        draws = 3 if mode.startswith("shift_") or mode == "perm" else 1
+        draws = 3 if "shift_" in mode or "perm" in mode else 1
         errs, per_pos = [], {}
         for _ in range(draws):
             for i in range(len(data["recordings"])):

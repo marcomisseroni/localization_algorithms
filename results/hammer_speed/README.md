@@ -1,5 +1,9 @@
 # Propagation speed from the onset delays of the hammer hits (2026-12-11, `speed_fit.py`)
 
+> **Correction (2026-12-12):** the onsets here use a zero-phase filter (`sosfiltfilt`), which rings before the hit on the
+> strong near channels and moves their onset earlier. The dependence of the speed on the distance is an artifact of it.
+> With a causal filter one constant speed (1593 m/s) is enough: see "Causal filter" in `results/floor_tests/README.md`.
+
 All 2441 hits with known position (training + validation + test of `data/*/hammer`). Onset of every channel with
 the AIC picker (300 samples before / 60 after the labelled peak), delays of the 6 pairs, least squares
 tau_ij = (d_j - d_i) / c, with and without a constant offset per sensor. Figure: `delay_vs_path_difference.png`.

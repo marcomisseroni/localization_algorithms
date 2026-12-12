@@ -1,0 +1,6 @@
+SNR on hit  clean: shape kNN median 0.46 m (P90 0.71) | delays t(d) median 0.30 m (P90 0.67)
+SNR on hit  20 dB: shape kNN median 0.57 m (P90 1.50) | delays t(d) median 0.88 m (P90 3.76)
+SNR on hit  10 dB: shape kNN median 1.06 m (P90 2.23) | delays t(d) median 1.75 m (P90 3.50)
+SNR on hit   5 dB: shape kNN median 1.44 m (P90 2.51) | delays t(d) median 1.42 m (P90 3.67)
+SNR on hit   0 dB: shape kNN median 1.54 m (P90 2.51) | delays t(d) median 1.30 m (P90 3.41)
+always centre: 1.5 m

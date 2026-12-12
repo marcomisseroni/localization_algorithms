@@ -1,0 +1,5 @@
+zero-phase tilt +-3 dB/oct      : |delay change| median 0.000 ms, P90 0.260 ms, identical 71 %, high/low band ratio changed by median 1.4 dB
+zero-phase tilt +-6 dB/oct      : |delay change| median 0.000 ms, P90 0.521 ms, identical 51 %, high/low band ratio changed by median 2.9 dB
+zero-phase tilt +-10 dB/oct     : |delay change| median 0.130 ms, P90 0.651 ms, identical 33 %, high/low band ratio changed by median 4.5 dB
+causal low-pass 1500-3000 Hz    : |delay change| median 0.130 ms, P90 0.521 ms, identical 31 %
+reference: repeatability of the delays at the same position ~0.28 ms
