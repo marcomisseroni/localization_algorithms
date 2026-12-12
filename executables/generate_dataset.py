@@ -12,7 +12,7 @@ from scipy.io import wavfile
 SOURCE = "measured"
 VAL_SPLIT = 0.0058466       # x30: 256 validation / 43530 training positions (0.15 = x1: 1451, 0.001761 = x100: 145116)
 
-# SOURCE = "measured": every random position takes a hit of the closest recorded position
+# SOURCE = "measured": every random position takes a hit of a random recorded position
 MEASURED_SOURCE = "hammer"  # datasets of executables/augmented_dataset.py in data/{training,validation,test}/
 MEASURED_CONF = "hammer_x30"
 MEASURED_C = 1593.0         # [m/s] fitted on the delays of the training hits (results/floor_tests/README.md)
@@ -166,8 +166,8 @@ def shift_channels(x: np.ndarray, delay: np.ndarray) -> np.ndarray:
 def generate_measured_train_dataset(out_dir: Path) -> None:
     """
     Training dataset from the recorded hammer hits (data/training/<MEASURED_SOURCE>, only the training positions).
-    For each of training_size() random positions q in the square of the sensors: the recorded position p closest to q is
-    taken, one of its hits is drawn at random and SEGMENT samples of the recording around it are cut; sensor i is
+    For each of training_size() random positions q in the square of the sensors: a recorded position p is
+    drawn at random, one of its hits is drawn at random and SEGMENT samples of the recording around it are cut; sensor i is
     delayed by (|q - s_i| - |p - s_i|) / MEASURED_C (minus the mean over the sensors, only the differences matter) and
     the source position of the new recording is q. Waveforms and amplitudes stay the recorded ones.
     The hit falls at a random sample of the part of the segment that is inside the window of the loader for every
@@ -197,7 +197,8 @@ def generate_measured_train_dataset(out_dir: Path) -> None:
     recordings = []
     for k in range(n):
         q = rng.uniform(low, high)                                             # (2,)
-        p = recorded[np.argmin(np.linalg.norm(recorded - q, axis=1))]          # (2,)
+        # Not the closest position: with p near q the network can recognize the hit and ignore the delays
+        p = recorded[rng.integers(len(recorded))]                              # (2,)
         choices = hits[tuple(p)]
         r, hit = choices[rng.integers(len(choices))]
         x = signals[r]
