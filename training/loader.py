@@ -20,6 +20,8 @@ POOL_INFO = "pool.json"         # parameters of the walks of a signal pool (make
 STEP_PEAK_S = 0.03              # [s] peak of a step after its onset_s in pool.json: the real steps are cut 30 ms
                                 # before their peak (PRE_S of generate_wav.py, nrf5340-ble-time-sync/imu_dataset)
 NOISE_MARGIN = 1000             # [samples] transient of the band-pass filter of the generated noise, discarded
+SHIFT_MARGIN = 256              # [samples] read on each side of a window before shifting it and cut afterwards: largest
+                                # physical shift ~27 samples (5.66 m at 1593 m/s, 7680 Hz)
 
 class FootstepDataset(Dataset):
     """
@@ -45,8 +47,13 @@ class FootstepDataset(Dataset):
     recording starts at a random sample in [0, window_stride), drawn with a generator initialized with seed;
     make_windows() draws new offsets, so that calling it at every epoch the network sees all the starting points
     over the training with fewer windows per epoch. Without random_offset (validation) the windows are always the same.
-    augmentation (training only, None = off): [augmentation] of train.toml, two independent parts applied in this
-    order, both with targets unchanged:
+    augmentation (training only, None = off): [augmentation] of train.toml, three independent parts applied in this
+    order; the gain and the noise do not change the targets:
+    - shift (shift_prob, shift_max_m, shift_speed, missing = off): with probability shift_prob the window, recorded
+      with the source in p, is moved to a new position q, uniform in the rectangle of the sensors within shift_max_m
+      from p. Sensor i is delayed by (|q - s_i| - |p - s_i|) / shift_speed (minus the mean over the sensors, only the
+      differences matter), exact also for fractions of a sample, and the target becomes q. The waveform of every
+      sensor stays the one of p, so only the delays agree with the target.
     - gain (gain_prob, gain_db_max, missing = off): with probability gain_prob every sensor of the window is
       multiplied by its own random gain, uniform in [-gain_db_max, gain_db_max] dB. The ratios of the amplitudes
       between the sensors become unreliable, while the delays do not change: the network has to use the delays.
@@ -54,9 +61,9 @@ class FootstepDataset(Dataset):
       independent per sensor, band-pass filtered in the band of def_toml (the cached signals are already filtered)
       and scaled by one factor for all the sensors so that power of the strongest sensor of the window / mean power
       of the noise = SNR, uniform in [snr_db_min, snr_db_max] dB.
-    The draws of window k at epoch e come from generators seeded with (seed, e, k) for the noise and
-    (seed, e, k, 1) for the gain: reproducible, different in every DataLoader worker, and the noise is the same
-    with and without the gain.
+    The draws of window k at epoch e come from generators seeded with (seed, e, k) for the noise, (seed, e, k, 1)
+    for the gain and (seed, e, k, 2) for the shift: reproducible, different in every DataLoader worker, and every
+    part draws the same values with and without the others.
     """
     def __init__(self, data_dir: Path, input_size: int, window_stride: int,
             dist_scale: float, T: int, def_toml: dict, random_offset: bool = False, seed: int = 0,
@@ -82,6 +89,7 @@ class FootstepDataset(Dataset):
         aug = augmentation if augmentation is not None else {}
         self.noise = aug if aug.get("noise_prob", 0.0) > 0 else None
         self.gain = aug if aug.get("gain_prob", 0.0) > 0 and aug.get("gain_db_max", 0.0) > 0 else None
+        self.shift = aug if aug.get("shift_prob", 0.0) > 0 and aug.get("shift_max_m", 0.0) > 0 else None
         if(self.noise is not None):
             band = def_toml["band"]
             with open(data_dir / "dataset.json", "r") as f:
@@ -159,7 +167,9 @@ class FootstepDataset(Dataset):
         """
         with open(dataset_dir / "dataset.json", "r") as f:
             data = json.load(f)
-        arr_center = np.array(data["sensor_pos"])[:, :2].mean(axis=0)                  # (2,)
+        self.fs = data["fs"]
+        self.sensor_pos = np.array(data["sensor_pos"])[:, :2]                          # (N, 2)
+        arr_center = self.sensor_pos.mean(axis=0)                                      # (2,)
         params = self.cache_params(dataset_dir)
         info_path = self.cache_dir / CACHE_INFO
         info = None
@@ -223,6 +233,9 @@ class FootstepDataset(Dataset):
         # Memory maps: only the samples of the window are read from disk
         signal = np.load(self.cache_dir / f"{self.rec_names[r]}_signal.npy", mmap_mode="r")    # (N, L)
         x = signal[:, start:start + self.input_size]                            # (N, input_size)
+        pos = self.source_pos[r]                                                # (2,)
+        if(self.shift is not None):
+            x, pos = self.shift_source(signal, start, pos, k)
         if(self.gain is not None):
             x = self.add_gain(x, k)
         if(self.noise is not None):
@@ -234,9 +247,37 @@ class FootstepDataset(Dataset):
         frame_active[t_arr[(t_arr >= 0) & (t_arr < self.T)]] = True
         y = np.zeros((self.T, 4))
         for t in range(self.T):
-            y[t, 1:] = encode_pos(self.source_pos[r], frame_active[t], self.arr_center[r], self.dist_scale)
+            y[t, 1:] = encode_pos(pos, frame_active[t], self.arr_center[r], self.dist_scale)
             y[t, 0] = frame_active[t]
         return torch.from_numpy(x), torch.from_numpy(y).float()                # (N, input_size), (T, 4)
+
+    def shift_source(self, signal: np.ndarray, start: int, p: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Window of signal (N, L) starting at start, moved from the source position p (2,) to a random position q with
+        probability shift["shift_prob"] (see the class docstring). Returns the window (N, input_size) and its
+        position (2,): q, or p if the window is unchanged.
+        """
+        stop = start + self.input_size
+        rng = np.random.default_rng((self.seed, self.epoch, k, 2))
+        if(rng.random() >= self.shift["shift_prob"]):
+            return signal[:, start:stop], p
+        r_max = self.shift["shift_max_m"]
+        low = np.maximum(self.sensor_pos.min(axis=0), p - r_max)                # (2,)
+        high = np.minimum(self.sensor_pos.max(axis=0), p + r_max)               # (2,)
+        q = rng.uniform(low, high)
+        while(np.linalg.norm(q - p) > r_max):
+            q = rng.uniform(low, high)
+        delay = (np.linalg.norm(self.sensor_pos - q, axis=1)
+                 - np.linalg.norm(self.sensor_pos - p, axis=1)) / self.shift["shift_speed"]    # (N,) [s]
+        delay = delay - delay.mean()
+        # Window with a margin on both sides (zeros beyond the ends of the recording), so that the samples that wrap
+        # around with the FFT fall in the margins
+        left, right = max(start - SHIFT_MARGIN, 0), min(stop + SHIFT_MARGIN, signal.shape[1])
+        x = np.pad(signal[:, left:right], ((0, 0), (SHIFT_MARGIN - (start - left), SHIFT_MARGIN - (right - stop))))
+        f = np.fft.rfftfreq(x.shape[1], 1 / self.fs)                           # (F,)
+        X = np.fft.rfft(x, axis=1) * np.exp(-2j * np.pi * f[None] * delay[:, None])            # (N, F)
+        x = np.fft.irfft(X, x.shape[1], axis=1)[:, SHIFT_MARGIN:-SHIFT_MARGIN]  # (N, input_size)
+        return x.astype(np.float32), q
 
     def add_gain(self, x: np.ndarray, k: int) -> np.ndarray:
         """

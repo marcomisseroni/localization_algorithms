@@ -36,8 +36,14 @@ min_lr = 0                      # lower bound for the learning rate
 bce_weight = 0.2                # weight of the detection loss (binary cross entropy on the logit)
 mse_weight = 0.8                # weight of the position loss (Euclidean error on the frames with a step)
 
-# Data augmentation of the training windows only (training/loader.py, FootstepDataset): first gain, then noise
+# Data augmentation of the training windows only (training/loader.py, FootstepDataset): shift, then gain, then noise
 [augmentation]
+shift_prob = 1.0                # probability that a window is moved from its position p to a random position q by delaying
+                                # the sensors, with target q (0 = off)
+shift_max_m = 6.0               # [m] largest distance between p and q: 6.0 = the whole 4 x 4 m square (run A), 0.5 = only
+                                # near p (run B)
+shift_speed = 1593.0            # [m/s] speed of the delays, fitted on the training hits (850-2400 Hz, causal filter,
+                                # results/floor_tests/README.md)
 gain_prob = 1.0                 # probability that a window gets a random gain per sensor (0 = off)
 gain_db_max = 15.0              # [dB] gain of every sensor uniform in [-gain_db_max, gain_db_max], independent per
                                 # sensor: the amplitude ratios become unreliable, the delays do not change. kNN on the
