@@ -197,11 +197,11 @@ channels filtered zero phase in the `[band]` of `default.toml` (above `HIT_THRES
 script is kept for it). The header of `dataset.json` also records `source_dataset`, `hit_detection` and `split`.
 
 ### Moved hammer hits (`executables/generate_dataset.py`, `SOURCE = "measured"`)
-`data/training/hammer_x30/`: 43530 random positions q of the square (`VAL_SPLIT`, as the x30 of the simulation). For each one,
+`data/training/hammer_x100/`: 145116 random positions q of the square (`VAL_SPLIT`, x100). For each one,
 a random hit of a random one of the 59 recorded training positions p (not the closest: the network could recognize the
 hit and ignore the delays) is cut (16800 samples) and sensor i is delayed by
 (|q - s_i| - |p - s_i|) / `MEASURED_C`; waveforms and amplitudes stay the recorded ones. Validation and test are copies of
-`hammer` (real hits only). It needs the `hammer` datasets and ~12 GB, plus as much for the cache of the loader. Train with
+`hammer` (real hits only). It needs the `hammer` datasets and ~39 GB, plus as much for the cache of the loader. Train with
 `shift_prob = 0`. `SOURCE = "simulation"` generates the simulated datasets below.
 
 ### Campaign (`executables/generate_dataset.py`)

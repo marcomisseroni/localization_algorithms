@@ -10,11 +10,11 @@ from scipy.io import wavfile
 #   "simulation"  acoustic simulator with the signal pool, configurations of SENSOR_POS
 #   "measured"    recorded hammer hits moved to new positions by changing the delays -> MEASURED_CONF
 SOURCE = "measured"
-VAL_SPLIT = 0.0058466       # x30: 256 validation / 43530 training positions (0.15 = x1: 1451, 0.001761 = x100: 145116)
+VAL_SPLIT = 0.001761        # x100: 256 validation / 145116 training positions (0.15 = x1: 1451, 0.0058466 = x30: 43530)
 
 # SOURCE = "measured": every random position takes a hit of a random recorded position
 MEASURED_SOURCE = "hammer"  # datasets of executables/augmented_dataset.py in data/{training,validation,test}/
-MEASURED_CONF = "hammer_x30"
+MEASURED_CONF = "hammer_x100"
 MEASURED_C = 1593.0         # [m/s] fitted on the delays of the training hits (results/floor_tests/README.md)
 INPUT_SIZE = 12000          # [samples] input_size and window_stride of configs/train.toml
 WINDOW_STRIDE = 4800
