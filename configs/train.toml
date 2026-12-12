@@ -38,8 +38,8 @@ mse_weight = 0.8                # weight of the position loss (Euclidean error o
 
 # Data augmentation of the training windows only (training/loader.py, FootstepDataset): shift, then gain, then noise
 [augmentation]
-shift_prob = 1.0                # probability that a window is moved from its position p to a random position q by delaying
-                                # the sensors, with target q (0 = off)
+shift_prob = 0.0                # probability that a window is moved from its position p to a random position q by delaying
+                                # the sensors, with target q (0 = off, as needed by hammer_x30: already moved on disk)
 shift_max_m = 6.0               # [m] largest distance between p and q: 6.0 = the whole 4 x 4 m square (run A), 0.5 = only
                                 # near p (run B)
 shift_speed = 1593.0            # [m/s] speed of the delays, fitted on the training hits (850-2400 Hz, causal filter,

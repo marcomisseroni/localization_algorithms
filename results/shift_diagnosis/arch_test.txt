@@ -1,0 +1,15 @@
+current      epoch   1 train loss 0.433 | val real 1.94 m | val moved 3.00 m | val real, delays destroyed 1.94 m | 2 s
+current      epoch  10 train loss 0.313 | val real 2.07 m | val moved 1.54 m | val real, delays destroyed 2.07 m | 6 s
+current      epoch  20 train loss 0.308 | val real 2.07 m | val moved 1.54 m | val real, delays destroyed 2.07 m | 11 s
+current      epoch  30 train loss 0.307 | val real 2.06 m | val moved 1.55 m | val real, delays destroyed 2.06 m | 15 s
+current      epoch  40 train loss 0.309 | val real 2.06 m | val moved 1.55 m | val real, delays destroyed 2.06 m | 20 s
+current_env  epoch   1 train loss 0.437 | val real 1.87 m | val moved 1.68 m | val real, delays destroyed 1.79 m | 1 s
+current_env  epoch  10 train loss 0.312 | val real 2.06 m | val moved 1.54 m | val real, delays destroyed 2.06 m | 5 s
+current_env  epoch  20 train loss 0.308 | val real 2.06 m | val moved 1.54 m | val real, delays destroyed 2.06 m | 10 s
+current_env  epoch  30 train loss 0.304 | val real 2.06 m | val moved 1.55 m | val real, delays destroyed 2.06 m | 15 s
+current_env  epoch  40 train loss 0.309 | val real 2.06 m | val moved 1.54 m | val real, delays destroyed 2.06 m | 21 s
+wide_env     epoch   1 train loss 0.371 | val real 1.56 m | val moved 1.13 m | val real, delays destroyed 2.07 m | 5 s
+wide_env     epoch  10 train loss 0.094 | val real 0.48 m | val moved 0.34 m | val real, delays destroyed 2.05 m | 41 s
+wide_env     epoch  20 train loss 0.084 | val real 0.43 m | val moved 0.34 m | val real, delays destroyed 2.26 m | 80 s
+wide_env     epoch  30 train loss 0.076 | val real 0.44 m | val moved 0.35 m | val real, delays destroyed 2.13 m | 120 s
+wide_env     epoch  40 train loss 0.073 | val real 0.43 m | val moved 0.36 m | val real, delays destroyed 2.26 m | 160 s

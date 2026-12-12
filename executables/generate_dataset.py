@@ -1,9 +1,26 @@
+import json
+import shutil
 import numpy as np
 
 from sim import simulate
 from pathlib import Path
+from scipy.io import wavfile
 
+# Where the signals come from:
+#   "simulation"  acoustic simulator with the signal pool, configurations of SENSOR_POS
+#   "measured"    recorded hammer hits moved to new positions by changing the delays -> MEASURED_CONF
+SOURCE = "measured"
 VAL_SPLIT = 0.0058466       # x30: 256 validation / 43530 training positions (0.15 = x1: 1451, 0.001761 = x100: 145116)
+
+# SOURCE = "measured": every random position takes a hit of the closest recorded position
+MEASURED_SOURCE = "hammer"  # datasets of executables/augmented_dataset.py in data/{training,validation,test}/
+MEASURED_CONF = "hammer_x30"
+MEASURED_C = 1593.0         # [m/s] fitted on the delays of the training hits (results/floor_tests/README.md)
+INPUT_SIZE = 12000          # [samples] input_size and window_stride of configs/train.toml
+WINDOW_STRIDE = 4800
+SEGMENT = INPUT_SIZE + WINDOW_STRIDE    # [samples] length of every new recording: one window for every random offset
+SHIFT_MARGIN = 1024         # [samples] read around a segment before the shift and cut afterwards (largest shift: 27)
+FADE = 128                  # [samples] fade in and out of every segment
 
 # First test with the floor parameters (11/30): 4 x 4 m square of sensors (similar to the demo), sources only inside
 ROOM_DIM = [4, 4, 3]        # [m] the room is the square of the sensors: sources and localizer estimates inside it
@@ -113,7 +130,7 @@ def generate_train_datasets() -> None:
     Generate train dataset using the existing configurations and generating random points
     for the source position, iterating to have the pre-set validation-training split.
     """
-    training_dim = round((1 - VAL_SPLIT) * VAL_GRID_SIDE**2 / VAL_SPLIT)
+    training_dim = training_size()
     rng = np.random.default_rng(SEED)
     source_pos = np.full((training_dim, 3), Z)
     source_pos[:, 0] = rng.uniform(MARGIN, ROOM_DIM[0] - MARGIN, training_dim)
@@ -131,7 +148,107 @@ def generate_test_datasets() -> None:
         snr_db = int(conf.rsplit("_", 1)[-1].split("db")[0])
         make_dataset(TEST_DIR / conf, sensor_pos, source_pos, snr_db, SEED + 3)
 
+def training_size() -> int:
+    """
+    Number of training positions that gives VAL_SPLIT with a validation grid of VAL_GRID_SIDE x VAL_GRID_SIDE.
+    """
+    return round((1 - VAL_SPLIT) * VAL_GRID_SIDE**2 / VAL_SPLIT)
+
+def shift_channels(x: np.ndarray, delay: np.ndarray) -> np.ndarray:
+    """
+    x (N, L) with channel i delayed by delay[i] samples (N,), exact also for fractions of a sample: the phase of every
+    frequency is changed, the amplitude is not. The samples wrap around at the ends, so they have to be cut.
+    """
+    f = np.fft.rfftfreq(x.shape[1])                                            # (F,) [cycles / sample]
+    X = np.fft.rfft(x, axis=1) * np.exp(-2j * np.pi * f[None] * delay[:, None])  # (N, F)
+    return np.fft.irfft(X, x.shape[1], axis=1)                                 # (N, L)
+
+def generate_measured_train_dataset(out_dir: Path) -> None:
+    """
+    Training dataset from the recorded hammer hits (data/training/<MEASURED_SOURCE>, only the training positions).
+    For each of training_size() random positions q in the square of the sensors: the recorded position p closest to q is
+    taken, one of its hits is drawn at random and SEGMENT samples of the recording around it are cut; sensor i is
+    delayed by (|q - s_i| - |p - s_i|) / MEASURED_C (minus the mean over the sensors, only the differences matter) and
+    the source position of the new recording is q. Waveforms and amplitudes stay the recorded ones.
+    The hit falls at a random sample of the part of the segment that is inside the window of the loader for every
+    random offset. A segment can contain other hits of the same recording: same position, so same delays and label.
+    """
+    source_dir = TRAINING_DIR / MEASURED_SOURCE
+    with open(source_dir / "dataset.json", "r") as f:
+        data = json.load(f)
+    fs = data["fs"]
+    sensors = np.array(data["sensor_pos"])[:, :2]                              # (N, 2)
+    signals, hits = [], {}      # hits: recorded position -> list of (index of the recording, sample of the hit)
+    for r, rec in enumerate(data["recordings"]):
+        _, x = wavfile.read(source_dir / rec["file"])
+        signals.append(x.T.astype(np.float64))                                 # (N, L)
+        last = signals[r].shape[1] - SHIFT_MARGIN
+        # Only the hits that fit in a segment with its margins
+        hits.setdefault(tuple(rec["source_pos"][:2]), []).extend(
+            (r, a) for a in rec["arrivals"] if SHIFT_MARGIN <= a < last and last - SHIFT_MARGIN >= SEGMENT)
+    hits = {p: h for p, h in hits.items() if len(h) > 0}
+    recorded = np.array(list(hits))                                            # (P, 2)
+    n = training_size()
+    rng = np.random.default_rng(SEED)
+    low, high = sensors.min(axis=0), sensors.max(axis=0)
+    fade = np.ones(SEGMENT)     # short fade at the ends: no step that would ring in the band-pass filter
+    ramp = 0.5 - 0.5 * np.cos(np.pi * (np.arange(FADE) + 0.5) / FADE)
+    fade[:FADE], fade[-FADE:] = ramp, ramp[::-1]
+    recordings = []
+    for k in range(n):
+        q = rng.uniform(low, high)                                             # (2,)
+        p = recorded[np.argmin(np.linalg.norm(recorded - q, axis=1))]          # (2,)
+        choices = hits[tuple(p)]
+        r, hit = choices[rng.integers(len(choices))]
+        x = signals[r]
+        start = int(np.clip(hit - rng.integers(WINDOW_STRIDE, INPUT_SIZE), SHIFT_MARGIN,
+                            x.shape[1] - SHIFT_MARGIN - SEGMENT))
+        delay = (np.linalg.norm(sensors - q, axis=1) - np.linalg.norm(sensors - p, axis=1)) / MEASURED_C * fs  # (N,)
+        delay = delay - delay.mean()
+        y = x[:, start - SHIFT_MARGIN:start + SEGMENT + SHIFT_MARGIN]
+        y = shift_channels(y - y.mean(axis=1, keepdims=True), delay)[:, SHIFT_MARGIN:-SHIFT_MARGIN] * fade    # (N, SEGMENT)
+        arrivals = np.array(data["recordings"][r]["arrivals"]) - start
+        arrivals = arrivals[(arrivals >= 0) & (arrivals < SEGMENT)]
+        name = f"rec{k:05d}.wav"
+        wavfile.write(out_dir / name, fs, y.T.astype(np.float32))
+        recordings.append({"file": name, "source_pos": [float(q[0]), float(q[1]), data["recordings"][r]["source_pos"][2]],
+                           "n_samples": SEGMENT, "arrivals": arrivals.tolist(),
+                           "recorded_file": data["recordings"][r]["file"], "recorded_pos": p.tolist()})
+        if((k + 1) % 500 == 0 or k + 1 == n):
+            print(f"Generating {out_dir.relative_to(ROOT)}: {k + 1}/{n}", end="\r")
+    print()
+    header = {k: v for k, v in data.items() if k != "recordings"}
+    header["shifted_hits"] = {"source": str(source_dir.relative_to(ROOT)), "speed": MEASURED_C, "seed": SEED,
+                              "segment": SEGMENT}
+    # Written last: without dataset.json the dataset is incomplete and is generated again
+    with open(out_dir / "dataset.json", "w") as f:
+        json.dump(dict(header, recordings=recordings), f)
+
+def generate_measured_datasets() -> None:
+    """
+    data/{training,validation,test}/<MEASURED_CONF>: training with the moved hits, validation and test copied from
+    MEASURED_SOURCE, so only real hits in positions that are never used to generate the training.
+    """
+    for split_dir in (VALIDATION_DIR, TEST_DIR, TRAINING_DIR):
+        out_dir = split_dir / MEASURED_CONF
+        if((out_dir / "dataset.json").is_file()):
+            print(f"Skip {out_dir.relative_to(ROOT)}: already present")
+            continue
+        if(out_dir.exists()):
+            shutil.rmtree(out_dir)      # interrupted generation
+        if(split_dir == TRAINING_DIR):
+            out_dir.mkdir(parents=True)
+            generate_measured_train_dataset(out_dir)
+        else:
+            shutil.copytree(split_dir / MEASURED_SOURCE, out_dir, ignore=shutil.ignore_patterns("cache"))
+            print(f"Copied {split_dir.relative_to(ROOT) / MEASURED_SOURCE} to {out_dir.relative_to(ROOT)}")
+
 def main() -> None:
+    if(SOURCE == "measured"):
+        generate_measured_datasets()
+        return
+    if(SOURCE != "simulation"):
+        raise ValueError(f"Unknown SOURCE {SOURCE}: simulation or measured")
     generate_val_datasets()
     generate_train_datasets()
     generate_test_datasets()

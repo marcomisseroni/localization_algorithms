@@ -1,0 +1,4 @@
+wide_env seed 0: train loss 0.074 | val 0.40 m, destroyed 2.25 m | test 0.34 m, destroyed 2.27 m
+wide_env seed 1: train loss 0.078 | val 0.41 m, destroyed 2.34 m | test 0.35 m, destroyed 2.33 m
+wide_env seed 2: train loss 0.076 | val 0.43 m, destroyed 2.41 m | test 0.30 m, destroyed 2.33 m
+wide_raw seed 0: train loss 0.310 | val 2.06 m, destroyed 2.06 m | test 1.50 m, destroyed 1.50 m
