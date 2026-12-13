@@ -1,0 +1,20 @@
+== hammer_x100
+none                 n   870  median 0.48 m  P90 0.79 m  <0.5 m 52 %
+equal_amp            n   870  median 0.55 m  P90 0.93 m  <0.5 m 43 %
+shift_10             n  2610  median 0.98 m  P90 1.92 m  <0.5 m 10 %
+shift_40             n  2610  median 1.73 m  P90 3.73 m  <0.5 m 7 %
+equal_amp+shift_40   n  2610  median 1.79 m  P90 3.68 m  <0.5 m 6 %
+perm                 n  2610  median 1.59 m  P90 3.38 m  <0.5 m 15 %
+move vs p            n  2610  median 1.62 m  P90 3.10 m  <0.5 m 5 %
+move vs q            n  2610  median 0.41 m  P90 0.81 m  <0.5 m 63 %
+always the centre: median vs p 1.50 m, vs q 1.59 m
+== hammer
+none                 n   870  median 0.48 m  P90 0.75 m  <0.5 m 60 %
+equal_amp            n   870  median 0.50 m  P90 0.89 m  <0.5 m 47 %
+shift_10             n  2610  median 0.49 m  P90 0.79 m  <0.5 m 56 %
+shift_40             n  2610  median 0.50 m  P90 0.94 m  <0.5 m 51 %
+equal_amp+shift_40   n  2610  median 0.56 m  P90 1.04 m  <0.5 m 39 %
+perm                 n  2610  median 1.52 m  P90 3.00 m  <0.5 m 21 %
+move vs p            n  2610  median 0.50 m  P90 0.83 m  <0.5 m 49 %
+move vs q            n  2610  median 1.64 m  P90 2.91 m  <0.5 m 4 %
+always the centre: median vs p 1.50 m, vs q 1.59 m

@@ -14,12 +14,14 @@ VAL_SPLIT = 0.001761        # x100: 256 validation / 145116 training positions (
 
 # SOURCE = "measured": every random position takes a hit of a random recorded position
 MEASURED_SOURCE = "hammer"  # datasets of executables/augmented_dataset.py in data/{training,validation,test}/
-MEASURED_CONF = "hammer_x100"
-MEASURED_C = 1593.0         # [m/s] fitted on the delays of the training hits (results/floor_tests/README.md)
+MEASURED_CONF = "hammer_x100_cdist"
+MEASURED_C = 1593.0         # [m/s] real speed of the floor, fitted on the delays of the training hits (results/floor_tests/README.md)
+MEASURED_C_RANGE = (1400.0, 1800.0)     # [m/s] speed of the delays of the new position, uniform, drawn per recording
+                                        # (MEASURED_C, MEASURED_C) = constant speed, as in hammer_x100
 INPUT_SIZE = 12000          # [samples] input_size and window_stride of configs/train.toml
 WINDOW_STRIDE = 4800
 SEGMENT = INPUT_SIZE + WINDOW_STRIDE    # [samples] length of every new recording: one window for every random offset
-SHIFT_MARGIN = 1024         # [samples] read around a segment before the shift and cut afterwards (largest shift: 27)
+SHIFT_MARGIN = 1024         # [samples] read around a segment before the shift and cut afterwards (largest shift: ~31)
 FADE = 128                  # [samples] fade in and out of every segment
 
 # First test with the floor parameters (11/30): 4 x 4 m square of sensors (similar to the demo), sources only inside
@@ -168,8 +170,9 @@ def generate_measured_train_dataset(out_dir: Path) -> None:
     Training dataset from the recorded hammer hits (data/training/<MEASURED_SOURCE>, only the training positions).
     For each of training_size() random positions q in the square of the sensors: a recorded position p is
     drawn at random, one of its hits is drawn at random and SEGMENT samples of the recording around it are cut; sensor i is
-    delayed by (|q - s_i| - |p - s_i|) / MEASURED_C (minus the mean over the sensors, only the differences matter) and
-    the source position of the new recording is q. Waveforms and amplitudes stay the recorded ones.
+    delayed by |q - s_i| / c - |p - s_i| / MEASURED_C (minus the mean over the sensors, only the differences matter) and
+    the source position of the new recording is q. The recorded delays of p were produced by the floor, so they are
+    removed with MEASURED_C; those of q are added with the speed c of the recording, uniform in MEASURED_C_RANGE. Waveforms and amplitudes stay the recorded ones.
     The hit falls at a random sample of the part of the segment that is inside the window of the loader for every
     random offset. A segment can contain other hits of the same recording: same position, so same delays and label.
     """
@@ -204,7 +207,9 @@ def generate_measured_train_dataset(out_dir: Path) -> None:
         x = signals[r]
         start = int(np.clip(hit - rng.integers(WINDOW_STRIDE, INPUT_SIZE), SHIFT_MARGIN,
                             x.shape[1] - SHIFT_MARGIN - SEGMENT))
-        delay = (np.linalg.norm(sensors - q, axis=1) - np.linalg.norm(sensors - p, axis=1)) / MEASURED_C * fs  # (N,)
+        c = rng.uniform(*MEASURED_C_RANGE)                                     # [m/s] speed of this recording
+        delay = (np.linalg.norm(sensors - q, axis=1) / c
+                 - np.linalg.norm(sensors - p, axis=1) / MEASURED_C) * fs      # (N,) [samples]
         delay = delay - delay.mean()
         y = x[:, start - SHIFT_MARGIN:start + SEGMENT + SHIFT_MARGIN]
         y = shift_channels(y - y.mean(axis=1, keepdims=True), delay)[:, SHIFT_MARGIN:-SHIFT_MARGIN] * fade    # (N, SEGMENT)
@@ -214,12 +219,14 @@ def generate_measured_train_dataset(out_dir: Path) -> None:
         wavfile.write(out_dir / name, fs, y.T.astype(np.float32))
         recordings.append({"file": name, "source_pos": [float(q[0]), float(q[1]), data["recordings"][r]["source_pos"][2]],
                            "n_samples": SEGMENT, "arrivals": arrivals.tolist(),
-                           "recorded_file": data["recordings"][r]["file"], "recorded_pos": p.tolist()})
+                           "recorded_file": data["recordings"][r]["file"], "recorded_pos": p.tolist(),
+                           "speed": float(c)})
         if((k + 1) % 500 == 0 or k + 1 == n):
             print(f"Generating {out_dir.relative_to(ROOT)}: {k + 1}/{n}", end="\r")
     print()
     header = {k: v for k, v in data.items() if k != "recordings"}
-    header["shifted_hits"] = {"source": str(source_dir.relative_to(ROOT)), "speed": MEASURED_C, "seed": SEED,
+    header["shifted_hits"] = {"source": str(source_dir.relative_to(ROOT)), "speed": MEASURED_C,
+                              "speed_range": list(MEASURED_C_RANGE), "seed": SEED,
                               "segment": SEGMENT}
     # Written last: without dataset.json the dataset is incomplete and is generated again
     with open(out_dir / "dataset.json", "w") as f:
