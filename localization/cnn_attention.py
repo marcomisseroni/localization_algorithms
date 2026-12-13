@@ -2,6 +2,7 @@ import numpy as np
 import torch
 import math
 
+from scipy.ndimage import uniform_filter1d
 from localization.base import Localizer
 from typing import override
 from torch import nn
@@ -164,9 +165,9 @@ class CNNAttention(Localizer):
             raise ValueError(f"The network is trained with the band [{band['low_cutoff']}, {band['high_cutoff']}] Hz, "
                              f"the data is filtered in [{low_cutoff}, {high_cutoff}] Hz")
         self.input_size = checkpoint["input_size"]
-        if(checkpoint.get("input_norm") != INPUT_NORM):
-            raise ValueError(f"{weights_path} is trained with input normalization {checkpoint.get('input_norm')}, "
-                             f"CNNAttention uses {INPUT_NORM}: train the network again")
+        self.input_norm = checkpoint.get("input_norm")
+        if(self.input_norm not in ("log_env", "max_abs")):
+            raise ValueError("Error: input norm not valid")
         self.dist_scale = checkpoint["dist_scale"]
         self.output = checkpoint.get("output", "polar")         # checkpoints before "xy" do not have this field
         self.model = SELDNet(self.N, output=self.output).to(self.device)
@@ -182,7 +183,7 @@ class CNNAttention(Localizer):
         if(block.shape[0] != self.N or block.shape[1] != self.input_size):
             print(f"Error: wrong dimension of the block {block.shape}, expected ({self.N}, {self.input_size})")
             return None
-        block = normalize_input(block)                          # (N, L)  same normalization of the training
+        block = normalize_input(block, self.input_norm)         # (N, L)  same normalization of the training
         block = torch.from_numpy(block).float().unsqueeze(0)    # (1, N, L)
         block = block.to(self.device)
         self.block = block                                      # (1, N, L)
@@ -215,16 +216,22 @@ class CNNAttention(Localizer):
             est = None
         return est
 
-INPUT_NORM = "max_abs"      # normalization of the input of the network, saved in the checkpoint by training/train.py
+INPUT_NORM = "log_env"      # normalization of the input of the network, saved in the checkpoint by training/train.py
 
-def normalize_input(x: np.ndarray) -> np.ndarray:
+def normalize_input(x: np.ndarray, mode: str = INPUT_NORM) -> np.ndarray:
     """
     Normalization of one input window of the network (N, L), the same in training and inference: the window is
     divided by its maximum absolute value over all the sensors, so the ratios between the sensors are kept.
     The physical amplitude changes by orders of magnitude with the distance of the source, and without this the
     validation of the network is unstable. It uses only the window, so it can be applied in real time.
     """
-    return x / max(float(np.max(np.abs(x))), 1e-12)
+    x = x / max(float(np.max(np.abs(x))), 1e-12)
+    if(mode == "max_abs"):
+        return x
+    x = x**2
+    x = uniform_filter1d(x, axis=1, mode="constant", size=5)
+    x = np.log(x + 1e-14)
+    return (x - np.mean(x, axis=1, keepdims=True)) / (np.std(x, axis=1, keepdims=True) + 1e-6)
 
 _CHECKPOINT_SENSORS = {}    # weights_dir -> list of (checkpoint path, sensor positions, band), read once per folder
 
