@@ -1,4 +1,0 @@
-real hits  seed 0 | distance / direction error every 150 steps: 0.61 m/61 deg  0.99 m/36 deg  1.48 m/15 deg  1.52 m/13 deg  1.54 m/11 deg  1.56 m/10 deg  1.57 m/10 deg  1.58 m/9 deg  1.59 m/8 deg  1.59 m/8 deg
-real hits  seed 1 | distance / direction error every 150 steps: 0.79 m/49 deg  1.44 m/17 deg  1.48 m/15 deg  1.51 m/14 deg  1.53 m/12 deg  1.55 m/11 deg  1.56 m/10 deg  1.57 m/10 deg  1.58 m/9 deg  1.59 m/9 deg
-moved hits seed 0 | distance / direction error every 150 steps: 0.11 m/90 deg  0.01 m/90 deg  0.01 m/90 deg  0.01 m/90 deg  0.01 m/90 deg  0.01 m/90 deg  0.01 m/89 deg  0.01 m/90 deg  0.01 m/90 deg  0.01 m/89 deg
-moved hits seed 1 | distance / direction error every 150 steps: 0.11 m/89 deg  0.01 m/90 deg  0.01 m/91 deg  0.01 m/90 deg  0.01 m/90 deg  0.01 m/90 deg  0.01 m/90 deg  0.01 m/89 deg  0.01 m/89 deg  0.01 m/90 deg

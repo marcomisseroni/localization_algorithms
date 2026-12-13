@@ -78,7 +78,7 @@ class SELDNet(nn.Module):
     - "xy": position of the source from the array centre, divided by dist_scale -> (logit, x, y)
     - "polar": direction and distance -> (logit, dx, dy, d), only to load the checkpoints trained before "xy". The position
       d * direction has no gradient on the direction when d = 0: with the moved hits the training stopped there, always
-      answering the centre (results/loss_trap/README.md).
+      answering the centre.
     """
     def __init__(self, in_size: int, dropout: float = 0.05, output: str = "xy"):
         super().__init__()
@@ -143,7 +143,7 @@ class CNNAttention(Localizer):
     The checkpoints without the field "output" (trained before) give (logit, dx, dy, d), direction and distance: the
     format is read from the checkpoint, so they can still be evaluated.
     weights_dir: folder (relative to the project root) with the checkpoints written by training/train.py, one per
-    sensor configuration. The network does not receive the sensor positions, so the checkpoint used is the one
+    sensor configuration. The network does not receive the sensor positions, so the chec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kpoint used is the one
     trained with the same sensor positions of the data. It contains the weights and the conditions of the training
     (number of sensors, fs, filter, input_size, dist_scale), that must be the same used here.
     checkpoint_name: configuration of the training (e.g. sq4x4dist_10db), chooses <checkpoint_name>.pt when more

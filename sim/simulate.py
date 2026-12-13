@@ -14,6 +14,7 @@ DEFAULT_SIGNAL = ROOT / "sim" / "test_signals" / "footstep_walk.wav"
 FORMAT_VERSION = 3
 SIGNAL_RNG_KEY = 1      # second word of the seed of the generator of the signal choice, separate from the noise one
 SPEED_RNG_KEY = 2       # second word of the seed of the generator of the speed curves ("distribution")
+DELAY_RNG_KEY = 3       # second word of the seed of the generator of the delay errors (delay_error_std)
 SPEED_MODES = ("fixed", "profile", "distribution", "fixed_distribution")
 
 def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray, fs: int, snr_db: float | np.ndarray | None,
@@ -22,7 +23,7 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
              wall_absorption: float = 0.35, reflection_order: int = 2, seed: int = 0, overwrite: bool = False,
              speed_mode: str = "fixed", speed_file: str | Path | None = None, band_edges: list[float] | None = None,
              decay_exponent: float = 1.0, attenuation: float | list[float] = 0.0,
-             c_range: tuple[float, float] | None = None) -> Path:
+             c_range: tuple[float, float] | None = None, delay_error_std: float = 0.0) -> Path:
     """
     Simulate one recording for every source position and write the dataset in out_dir:
         dataset.json    common information (fs, sensor positions, simulation parameters) and the list of the recordings,
@@ -57,6 +58,9 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
     decay_exponent: amplitude ~ d^(-decay_exponent), 1 = sphere (air, default, as before), 0.5 = plane (floor).
     attenuation: absorption alpha [1/m], amplitude ~ exp(-alpha * d): one value, or K values (one per band, with
     band_edges).
+    delay_error_std: standard deviation [s] of a random error of the arrival time, Gaussian, drawn for every sensor and every
+    recording (generator separate from the others): the difference between the real floor and one constant speed. The
+    error of the delay between two sensors is sqrt(2) times larger. 0 = no error, same datasets as before.
     With the defaults (fixed, no bands, decay_exponent 1, attenuation 0) the result is the same as before.
     Returns out_dir.
     """
@@ -92,6 +96,9 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
                               wall_absorption=wall_absorption, reflection_order=reflection_order,
                               decay_exponent=decay_exponent, attenuation=att, band_edges=edges,
                               band_attenuations=band_att)
+    if(delay_error_std < 0):
+        raise ValueError(f"delay_error_std must not be negative, got {delay_error_std}")
+    delay_errors = np.random.default_rng([seed, DELAY_RNG_KEY]).normal(0.0, delay_error_std, (R, sensor_pos.shape[0]))  # (R, N) [s]
     rec_signals = choose_signals(signal, signal_pool, R, seed)
     audio_cache = {}        # path -> audio, every signal of the pool is read once
     rng = np.random.default_rng(seed)
@@ -103,6 +110,8 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
             audio_cache[rec_signals[r]] = load_mono_wav(rec_signals[r], fs)
         audio = audio_cache[rec_signals[r]]
         rec_config = config if speeds is None else replace(config, band_speeds=tuple(speeds[r]))
+        if(delay_error_std > 0):
+            rec_config = replace(rec_config, sensor_delays=tuple(delay_errors[r]))
         x = simulate_recording(audio, sensor_pos, source_pos[r], rec_config).signals   # (L, N)
         if(snr[r] is not None):
             x = add_noise(x, snr[r], rng)
@@ -115,6 +124,7 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
             "n_samples": x.shape[0],
             "signal": signal_name(rec_signals[r]),
             "band_speeds": None if speeds is None else [round(float(v), 2) for v in speeds[r]],
+            "delay_errors": delay_errors[r].tolist() if delay_error_std > 0 else None,
         })
 
     # Written at the end, so that a folder without dataset.json is an interrupted simulation
@@ -130,6 +140,7 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
             "c_range": None if c_range is None else [float(v) for v in c_range],
             "band_edges": None if edges is None else list(edges),
             "decay_exponent": decay_exponent,
+            "delay_error_std": delay_error_std,
             "attenuation": att if band_att is None else list(band_att),
             "model": model,
             "room": list(room),

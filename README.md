@@ -150,6 +150,9 @@ Floor waves (all options of `simulate()`, defaults = original behaviour):
   `speed_file` is the YAML written by `calc_vel_onset.py` of `nrf5340-ble-time-sync/imu_dataset`; only its valid scales
   are used, interpolated on log(f), and a band centre outside them is an error.
 
+- `delay_error_std` [s]: random Gaussian error of the arrival time, drawn for every sensor and recording (saved as `delay_errors`),
+  to imitate a real floor that differs from one constant speed; 0 = none. `generate_dataset.py` uses 0.22 ms.
+
 ### Dataset format
 
 ```

@@ -51,6 +51,8 @@ class SimulationConfig:
                                                         # with speed_of_sound and attenuation
     band_speeds: tuple[float, ...] | None = None        # [m/s] K speeds, one per band (required with band_edges)
     band_attenuations: tuple[float, ...] | None = None  # [1/m] K absorptions; None = attenuation for every band
+    sensor_delays: tuple[float, ...] | None = None      # [s] N extra delays, one per microphone (they can be negative), added to
+                                                        # every path and band; None = no extra delay
 
     def validate(self) -> None:
         if self.sample_rate < 1_000:        # was 8000 (audio); the IMU of the floor sensors runs at 7680 Hz
@@ -217,7 +219,7 @@ def _build_rirs(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Impulse responses (N, rir_length) of all the paths from the source to every microphone, for one band:
-    delay d / speed, amplitude refl^order * d^(-decay_exponent) * exp(-attenuation * d).
+    delay d / speed (+ sensor_delays), amplitude refl^order * d^(-decay_exponent) * exp(-attenuation * d).
     """
     direct_distances = np.linalg.norm(microphone_xyz - source_xyz, axis=1)
     if np.any(direct_distances < 0.01):
@@ -230,15 +232,19 @@ def _build_rirs(
 
     reflection_coefficient = np.sqrt(1.0 - config.wall_absorption)
     half = config.fractional_filter_half_length
+    extra = np.zeros(len(microphone_xyz)) if config.sensor_delays is None else np.asarray(config.sensor_delays, dtype=float)   # (N,) [s]
+    if extra.shape != (len(microphone_xyz),):
+        raise ValueError(f"sensor_delays must contain {len(microphone_xyz)} values, one per microphone")
+    extra = extra - min(extra.min(), 0.0)       # only the differences matter: shifted so that no delay is negative
     path_data: list[list[tuple[float, float]]] = []
     maximum_delay = 0.0
-    for microphone in microphone_xyz:
+    for mic_index, microphone in enumerate(microphone_xyz):
         microphone_paths: list[tuple[float, float]] = []
         for image_position, order in paths:
             distance = float(np.linalg.norm(microphone - image_position))
             if distance < 0.01:
                 continue
-            delay_samples = distance / speed * config.sample_rate + half
+            delay_samples = (distance / speed + extra[mic_index]) * config.sample_rate + half
             amplitude = (reflection_coefficient**order) * distance**(-config.decay_exponent) * np.exp(-attenuation * distance)
             microphone_paths.append((delay_samples, amplitude))
             maximum_delay = max(maximum_delay, delay_samples)
@@ -254,7 +260,7 @@ def _build_rirs(
             offsets = indices[valid].astype(np.float64) - delay_samples
             rirs[mic_index, indices[valid]] += amplitude * _fractional_kernel(offsets, half)
 
-    direct_arrivals = direct_distances / speed
+    direct_arrivals = direct_distances / speed + extra
     return rirs, direct_distances, direct_arrivals
 
 

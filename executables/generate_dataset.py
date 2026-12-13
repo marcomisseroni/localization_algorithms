@@ -9,8 +9,8 @@ from scipy.io import wavfile
 # Where the signals come from:
 #   "simulation"  acoustic simulator with the signal pool, configurations of SENSOR_POS
 #   "measured"    recorded hammer hits moved to new positions by changing the delays -> MEASURED_CONF
-SOURCE = "measured"
-VAL_SPLIT = 0.001761        # x100: 256 validation / 145116 training positions (0.15 = x1: 1451, 0.0058466 = x30: 43530)
+SOURCE = "simulation"
+VAL_SPLIT = 0.01734         # x10: 256 validation / 14508 training positions, 0.001761 = x100: 256 validation / 145116 training positions (0.15 = x1: 1451, 0.0058466 = x30: 43530)
 
 # SOURCE = "measured": every random position takes a hit of a random recorded position
 MEASURED_SOURCE = "hammer"  # datasets of executables/augmented_dataset.py in data/{training,validation,test}/
@@ -26,9 +26,10 @@ FADE = 128                  # [samples] fade in and out of every segment
 
 # First test with the floor parameters (11/30): 4 x 4 m square of sensors (similar to the demo), sources only inside
 ROOM_DIM = [4, 4, 3]        # [m] the room is the square of the sensors: sources and localizer estimates inside it
-MARGIN = 0.2                # [m] minimum distance of the sources from the walls (= from the sides of the square)
-C = 1000.0                 # [m/s] fixed speed, more precise estimate over 300-700 Hz (Z axis)
-                            # (the sq4x4_10db run used 906 m/s: mean of v_med over 300-400 Hz, calc_vel_onset.py)
+MARGIN = 0.02               # [m] minimum distance of the sources from the walls (= from the sides of the square); it was 0.2, but
+                            # the measured hits are also on the sides. Not 0: a source must be >= 1 cm from every sensor
+C = 1593.0                 # [m/s] fixed speed, fitted on the hammer onsets in 850-2400 Hz (results/floor_tests/README.md); before it was
+                            # 1000, and 906 in the sq4x4_10db run (300-400 Hz, calc_vel_onset.py)
 DECAY_EXPONENT = 0.5        # amplitude ~ d^-0.5: wave spreading in the plane of the floor
 ATTENUATION = 0.45          # [1/m] absorption alpha, provisional (Z, 280-600 Hz, source assumed 2 m from S1)
 Z = 1.0                     # [m] height of sensors and sources, the same for both (the localization is 2D)
@@ -52,10 +53,14 @@ SIGNAL_POOL = ROOT / "sim" / "test_signals" / "pool"
 #   "fixed_distribution"  constant c (no dispersion) drawn per recording, c ~ U(C_RANGE)   -> sq4x4cdist<min>-<max>_..
 # The bands cover only the reliable scales of the file (contiguous valid scales 841.7-2427.3 Hz), the same band of the
 # band-pass filter of configs/default.toml; 8 log-spaced bands, speeds ~860-1375 m/s (v_med)
-SPEED_MODE = "fixed_distribution"
-C_RANGE = (850.0, 1200.0)  # [m/s] range of the uniform distribution of "fixed_distribution"
+SPEED_MODE = "fixed"
+C_RANGE = (1400.0, 1800.0) # [m/s] range of the uniform distribution of "fixed_distribution", around the speed of the floor
+                            # measured with the hammer in 850-2400 Hz (1593 m/s); it was 850-1200
+DELAY_ERROR_STD = 0.22e-3   # [s] random error of the arrival time of every sensor: the delays between two sensors measured on
+                            # the floor differ from one constant speed by ~0.31 ms RMS = 0.22 * sqrt(2); 0 = ideal delays
 SPEED_TAG = {"fixed": f"c{C:.0f}", "profile": "prof", "distribution": "dist",
              "fixed_distribution": f"cdist{C_RANGE[0]:.0f}-{C_RANGE[1]:.0f}"}
+DELAY_TAG = f"err{1e6 * DELAY_ERROR_STD:.0f}us" if DELAY_ERROR_STD > 0 else ""
 SPEED_FILE = ROOT / "sim" / "speed" / "2026-11-30_12-47-03_802005769_vel_z.yaml"
 BAND_EDGES = np.geomspace(850.0, 2400.0, 9).tolist()
 
@@ -80,7 +85,7 @@ BAND_EDGES = np.geomspace(850.0, 2400.0, 9).tolist()
 # 4 x 4 m square, one sensor in every corner of the room (ROOM_DIM): side 4 m, aperture (diagonal) 5.66 m
 # Name: sq4x4<SPEED_TAG>_10db, the tag of SPEED_MODE tells apart the datasets of the same array
 SENSOR_POS = {
-    f"sq4x4{SPEED_TAG[SPEED_MODE]}_20db": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
+    f"sq4x4{SPEED_TAG[SPEED_MODE]}{DELAY_TAG}_20db": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
 }
 
 def grid(n_side: int, centered: bool, seed: int) -> np.ndarray:
@@ -116,7 +121,8 @@ def make_dataset(out_dir: Path, sensor_pos: np.ndarray, source_pos: np.ndarray, 
     # overwrite=True only replaces an interrupted simulation, a complete one is skipped above
     simulate(out_dir, sensor_pos, source_pos, FS, snr_db, room=tuple(ROOM_DIM), seed=seed,
              overwrite=True, signal_pool=SIGNAL_POOL, c=C, speed_mode=SPEED_MODE, speed_file=SPEED_FILE,
-             band_edges=BAND_EDGES, decay_exponent=DECAY_EXPONENT, attenuation=ATTENUATION, c_range=C_RANGE)
+             band_edges=BAND_EDGES, decay_exponent=DECAY_EXPONENT, attenuation=ATTENUATION, c_range=C_RANGE,
+             delay_error_std=DELAY_ERROR_STD)
 
 def generate_val_datasets() -> None:
     """
