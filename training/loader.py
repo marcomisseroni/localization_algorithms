@@ -35,7 +35,8 @@ class FootstepDataset(Dataset):
     The cache is computed again if dataset.json or the parameters of def_toml that change the signal differ.
     Every element is a window of input_size samples of one recording and its target:
     x: (N, input_size) filtered signal of the sensors,
-    y: (T, 4) for every frame (1, dx, dy, d / dist_scale) if the frame is active, (0, 0, 0, 0) otherwise.
+    y: (T, 3) for every frame (1, x / dist_scale, y / dist_scale), position from the array centre, if the frame is active,
+    (0, 0, 0) otherwise.
     A frame is active if the arrival of at least one step of the recording falls inside it. The arrivals are read
     from the field "arrivals" of the recording in dataset.json when present (measured data: sample of the peak of
     every hit, written by the augmentation script); otherwise from the pool.json of the signal pool of the simulation
@@ -245,11 +246,11 @@ class FootstepDataset(Dataset):
         t_arr = (self.arrivals[r] - start) // self.frame_size                   # frame of every arrival (any integer)
         frame_active = np.zeros(self.T, dtype=bool)                            # (T,)
         frame_active[t_arr[(t_arr >= 0) & (t_arr < self.T)]] = True
-        y = np.zeros((self.T, 4))
+        y = np.zeros((self.T, 3))
         for t in range(self.T):
             y[t, 1:] = encode_pos(pos, frame_active[t], self.arr_center[r], self.dist_scale)
             y[t, 0] = frame_active[t]
-        return torch.from_numpy(x), torch.from_numpy(y).float()                # (N, input_size), (T, 4)
+        return torch.from_numpy(x), torch.from_numpy(y).float()                # (N, input_size), (T, 3)
 
     def shift_source(self, signal: np.ndarray, start: int, p: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
         """
@@ -311,7 +312,7 @@ def output_frames(N: int, input_size: int) -> int:
     Number of frames T of the output of the network for an input of input_size samples.
     """
     with torch.no_grad():
-        y = SELDNet(N).eval()(torch.zeros(1, N, input_size))                   # (1, T, 4)
+        y = SELDNet(N).eval()(torch.zeros(1, N, input_size))                   # (1, T, 3)
     return y.shape[1]
 
 def main() -> None:
@@ -341,7 +342,7 @@ def main() -> None:
     n_active = 0
     for k in range(len(dataset)):
         y = dataset[k][1]
-        n_active += int((y[:, 2] > 0).sum())
+        n_active += int((y[:, 0] > 0.5).sum())
     print(f"Active frames: {100 * n_active / (len(dataset) * T):.1f} %")
 
 if __name__ == "__main__":

@@ -73,9 +73,17 @@ class SELDNet(nn.Module):
     Network class used by the localizer.
     dropout: probability of the dropout of the conv blocks and of the attention weights, set by train.py from
     train.toml. It acts only in training (off in eval()), so the default is enough for inference.
+    output: what the network gives for every frame besides the detection logit
+    - "xy": position of the source from the array centre, divided by dist_scale -> (logit, x, y)
+    - "polar": direction and distance -> (logit, dx, dy, d), only to load the checkpoints trained before "xy". The position
+      d * direction has no gradient on the direction when d = 0: with the moved hits the training stopped there, always
+      answering the centre (results/loss_trap/README.md).
     """
-    def __init__(self, in_size: int, dropout: float = 0.05):
+    def __init__(self, in_size: int, dropout: float = 0.05, output: str = "xy"):
         super().__init__()
+        if(output not in ("xy", "polar")):
+            raise ValueError(f"Unknown output {output}: xy or polar")
+        self.output = output
         # (out_ch, pool, stride, kernel), output shape of each block for input (B, in_size, L)
         CONV_PARAMS = [
             (8, 5, 2, 5),       # (B, 8, ~L / 10)
@@ -99,7 +107,7 @@ class SELDNet(nn.Module):
         blocks = []
         blocks.append(nn.Linear(128, 128))
         blocks.append(nn.ReLU())
-        blocks.append(nn.Linear(128, 4))
+        blocks.append(nn.Linear(128, 3 if output == "xy" else 4))
         self.fc_block = nn.Sequential(*blocks)
         self.apply(init_weights)
     
@@ -108,8 +116,11 @@ class SELDNet(nn.Module):
         x = self.conv_blocks(x)     # (B, 128, ~L / 2400)
         x = x.transpose(1, 2)       # (B, T, 128)  T = ~L / 2400
         x = self.att_blocks(x)      # (B, T, 128)
-        x = self.fc_block(x)        # (B, T, 4)
+        x = self.fc_block(x)        # (B, T, 3)  (B, T, 4) with output "polar"
         logit = x[:, :, 0:1]            # (B, T, 1)  detection logit, no activation: sigmoid in the loss / inference
+        if(self.output == "xy"):
+            xy = torch.tanh(x[:, :, 1:3])   # (B, T, 2)  position from the array centre / dist_scale
+            return torch.cat([logit, xy], dim=-1)  # (B, T, 3)
         x1 = torch.tanh(x[:, :, 1:3])   # (B, T, 2)  direction (dx, dy), only its orientation is used
         x2 = nn.functional.softplus(x[:, :, 3:])    # (B, T, 1)  distance
         return torch.cat([logit, x1, x2], dim=-1)  # (B, T, 4)
@@ -123,12 +134,13 @@ class SELDNet(nn.Module):
 class CNNAttention(Localizer):
     """
     Neural network-based localization.
-    The dimension of the output is (B, T, 4) where:
+    The dimension of the output is (B, T, 3) where:
     B is the batch,
     T is the number of temporal frames, each one covering ~2400 input samples (~150 ms at 16 kHz),
-    4 is the estimate: (logit, dx, dy, d), the logit is the detector: if sigmoid(logit) > det_thr an event is
-    detected; (dx, dy) is the direction of the source (normalized before use) and d is the distance between
-    source and the center of mass of the array.
+    3 is the estimate: (logit, x, y), the logit is the detector: if sigmoid(logit) > det_thr an event is
+    detected; (x, y) is the position of the source from the center of mass of the array, divided by dist_scale.
+    The checkpoints without the field "output" (trained before) give (logit, dx, dy, d), direction and distance: the
+    format is read from the checkpoint, so they can still be evaluated.
     weights_dir: folder (relative to the project root) with the checkpoints written by training/train.py, one per
     sensor configuration. The network does not receive the sensor positions, so the checkpoint used is the one
     trained with the same sensor positions of the data. It contains the weights and the conditions of the training
@@ -156,7 +168,8 @@ class CNNAttention(Localizer):
             raise ValueError(f"{weights_path} is trained with input normalization {checkpoint.get('input_norm')}, "
                              f"CNNAttention uses {INPUT_NORM}: train the network again")
         self.dist_scale = checkpoint["dist_scale"]
-        self.model = SELDNet(self.N).to(self.device)
+        self.output = checkpoint.get("output", "polar")         # checkpoints before "xy" do not have this field
+        self.model = SELDNet(self.N, output=self.output).to(self.device)
         self.model.load_state_dict(checkpoint["model_state"])
         self.model.eval()
         self.block = None
@@ -186,13 +199,14 @@ class CNNAttention(Localizer):
         with torch.no_grad():
             y = self.model(self.block)
         y = y.cpu().numpy()
+        decode = decode_pos if self.output == "xy" else decode_polar
         median_estimates = []
         for b in range(y.shape[0]):
             estimates = []
             for t in range(y.shape[1]):
                 p = 1 / (1 + math.exp(-y[b, t, 0]))
                 if(p > self.det_thr):
-                    estimates.append(decode_pos(y[b, t, 1:], self.arr_center, self.dist_scale))
+                    estimates.append(decode(y[b, t, 1:], self.arr_center, self.dist_scale))
             if(len(estimates) > 0):
                 median_estimates.append(np.median(estimates, axis=0))
 
@@ -250,24 +264,20 @@ def find_checkpoint(weights_dir: Path, sensor_pos: np.ndarray, low_cutoff: float
 
 def encode_pos(pos: np.ndarray, event_det: bool, arr_center: np.ndarray, scale: float) -> np.ndarray:
     """
-    Converts (x, y) -> (dx, dy, d)
-    Scale is used for the training in order to have similar contribution to the error from both
-    direction and distance.
+    Converts the position (x, y) [m] into the target of the network: position from the array centre divided by scale,
+    (0, 0) if there is no event. scale must be larger than the largest coordinate from the centre (tanh output).
     """
-    pos_vec = pos - arr_center
-    dist = np.linalg.norm(pos_vec)
-    if(dist != 0):
-        pos_vec = pos_vec / dist
-    else:
-        pos_vec = np.array([1, 0])
-    res = np.append(pos_vec, dist / scale)
-    return res * event_det
+    return (pos - arr_center) / scale * event_det
 
-def decode_pos(pos_vec: np.ndarray, arr_center: np.ndarray, scale: float) -> np.ndarray:
+def decode_pos(xy: np.ndarray, arr_center: np.ndarray, scale: float) -> np.ndarray:
     """
-    Converts (dx, dy, d) -> (x, y)
-    Scale is used for the training in order to have similar contribution to the error from both
-    direction and distance.
+    Inverse of encode_pos: output (x, y) of the network -> position [m].
+    """
+    return np.array(xy * scale + arr_center)
+
+def decode_polar(pos_vec: np.ndarray, arr_center: np.ndarray, scale: float) -> np.ndarray:
+    """
+    Output (dx, dy, d) of the networks with output "polar" -> position [m].
     """
     unit_vec = np.array([pos_vec[0], pos_vec[1]]) / np.linalg.norm(pos_vec[0:2])
     return np.array(unit_vec * pos_vec[2] * scale + arr_center)

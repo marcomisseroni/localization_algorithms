@@ -292,12 +292,14 @@ the speed is not needed.
 Network `SELDNet`, from the SELD branch of *Multi-Task Learning for Sound Source Localization and Keyword Spotting on
 Nano-Drones* (ETH): 4 convolutional blocks (Conv1d, batch norm, ReLU, max pooling, dropout, squeeze-and-excitation),
 4 self-attention blocks (8 heads, residual + layer norm), 2 linear layers. Input `(B, N, L)`, output `(B, T, 3)` with
-one frame every ~2400 samples (~150 ms at 16 kHz): `(dx, dy)` with tanh and `d` with ReLU.
+one frame every ~2400 samples (~0.31 s at 7680 Hz): `(logit, x, y)`, the detection logit and the position with tanh.
 
-- **Targets** (ACCDOA-like, one class, one source): `encode_pos` gives `(dx, dy, d / scale)`, with `(dx, dy)` the unit
-  vector from the centroid of the sensors to the source and `d` their distance, multiplied by the activity of the
-  frame, so an inactive frame is `(0, 0, 0)`; `decode_pos` is the inverse.
-- **Detection**: a frame is a step if `‖(dx, dy)‖ > det_thr`; the estimate of a window is the median of the positions
+- **Targets** (one class, one source): activity of the frame and `encode_pos`, the position of the source from the centroid
+  of the sensors divided by `dist_scale`; an inactive frame is `(0, 0, 0)`. `decode_pos` is the inverse.
+- **Old checkpoints** (no field `output`): `(logit, dx, dy, d)`, unit direction and distance, loaded with
+  `SELDNet(output="polar")` and decoded with `decode_polar`; they can be evaluated but not trained. Replaced because the
+  position `d * direction` gives no gradient to the direction when `d = 0` (`results/loss_trap/README.md`).
+- **Detection**: a frame is a step if `sigmoid(logit) > det_thr`; the estimate of a window is the median of the positions
   decoded from its active frames (one estimate per window, `None` if no frame is active).
 - **Window alignment**: the training windows start at multiples of `window_stride` (2400 samples) from the beginning
   of the recording, and the network works only with windows aligned in the same way (a shift of 1200 samples gives
@@ -339,9 +341,9 @@ prints a line per recording and the statistics of `core/metrics.py`, then calls 
   The filtered signal (float32) is computed once and saved in `<data_dir>/cache/` (`recXXXX_signal.npy` and
   `cache.json` with the parameters and the lengths, written last); every window is read from disk with a memory map,
   so the RAM does not grow with the dataset. The cache is built again if `dataset.json` (SHA-256) or band or hop of
-  `default.toml` change. Element `k`: `x` `(N, input_size)`, the normalized window, and `y` `(T, 4)`: the window is
+  `default.toml` change. Element `k`: `x` `(N, input_size)`, the normalized window, and `y` `(T, 3)`: the window is
   split in `T` frames of 2400 samples, a frame is active if the arrival of a step of the recording falls inside it,
-  and its target is `encode_pos(source, active, centroid, dist_scale)`. The arrivals are `onset_s + STEP_PEAK_S`
+  and its target is `(active, x, y)`, with `(x, y)` from `encode_pos(source, active, centroid, dist_scale)`. The arrivals are `onset_s + STEP_PEAK_S`
   (30 ms, the real steps are cut 30 ms before their peak) of the steps of the source signal, read in the `pool.json`
   next to it (`sim/test_signals/pool/pool.json`); the propagation delay (at most ~6 ms) is neglected. So the label
   does not depend on the band or on the amplitude of the step (with the old mask of `AmpThr` and 850-2400 Hz only
@@ -358,11 +360,11 @@ prints a line per recording and the statistics of `core/metrics.py`, then calls 
   power of the noise; on the hit itself the SNR is ~6.6 dB higher). Seeded with (seed, epoch, window): reproducible
   and different in every worker. Gain and noise do not change the targets.
   `output_frames(N, input_size)` gives `T` with a forward pass of the network.
-- `train.py <conf>`: trains on `data/training/<conf>` and validates on `data/validation/<conf>`. Loss: MSE on
-  `(dx, dy)` of all the frames + MSE on `d` of the active frames. AdamW (`weight_decay`), dropout of conv blocks and
+- `train.py <conf>`: trains on `data/training/<conf>` and validates on `data/validation/<conf>`. Loss: `bce_weight` *
+  binary cross entropy of the logit on all the frames + `mse_weight` * Euclidean error of `(x, y)` on the active frames. AdamW (`weight_decay`), dropout of conv blocks and
   attention weights (`dropout`, off in eval), early stopping after `patience` epochs without
   improvement of the validation loss. The best weights are written in `checkpoints/<conf>.tmp.pt`, renamed to
-  `<conf>.pt` at the end, with `N`, `fs`, `input_size`, `T`, `labels` (`step_onset`), `dist_scale`, `input_norm`,
+  `<conf>.pt` at the end, with `N`, `fs`, `input_size`, `T`, `labels` (`step_onset`), `dist_scale`, `output`, `input_norm`,
   `sensor_pos` and `data_params` (band, hop). Every epoch it also computes on the validation set the detection precision,
   recall and F1 of the frames and the median position and direction error of the detected frames, written in
   `training/log/<conf>/history.csv`.
@@ -388,7 +390,7 @@ argument.
 | `[stream]` | `hop`: samples per block |
 | `[localization.bf_gcc_ls]` | `L` (`"auto"` or integer), `Nw`, `cc_type` (`cc`, `roth`, `scot`, `phat`) |
 | `[localization.wv_tdoa_mlt]` | `n_scales`, `v_min`, `v_max`, `v_count`, `h_range`, `h_steps`, `k` |
-| `[localization.cnn_attention]` | `det_thr` (threshold on `‖(dx, dy)‖`), `weights_dir` (folder of the checkpoints) |
+| `[localization.cnn_attention]` | `det_thr` (threshold on `sigmoid(logit)`), `weights_dir` (folder of the checkpoints) |
 | `[detection.amp_thr]` | `post_margin`, `window`, `learning_rate`, `k`, `min_thr` |
 | `[detection.raw]` | `input_size` (must be the `input_size` of the training), `stride` |
 | `[event]` | `pre_margin`: noise samples before every event, shared by detector and localizers |

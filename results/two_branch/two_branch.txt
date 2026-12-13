@@ -1,0 +1,25 @@
+Loading hammer: cache in /home/m4rch0/marco/master/master_thesis/localization_algorithms/data/training/hammer/cache
+Loading hammer: cache in /home/m4rch0/marco/master/master_thesis/localization_algorithms/data/validation/hammer/cache
+Loading hammer: cache in /home/m4rch0/marco/master/master_thesis/localization_algorithms/data/test/hammer/cache
+2437 hits x 4 windows
+New part trained on the 59 training positions, validation (6 positions)
+  CNN hammer_x100 as it is               median 0.53 m (seeds 0.53-0.53)  P90 0.85 m  <0.5 m  44 %  | median of the positions 0.50 m
+  head on CNN features, no energies      median 0.53 m (seeds 0.50-0.56)  P90 0.85 m  <0.5 m  46 %  | median of the positions 0.54 m
+  TWO BRANCHES: CNN features + energies  median 0.46 m (seeds 0.45-0.47)  P90 0.79 m  <0.5 m  58 %  | median of the positions 0.46 m
+  head on CNN (x, y), no energies        median 0.71 m (seeds 0.68-0.72)  P90 1.03 m  <0.5 m  25 %  | median of the positions 0.73 m
+  CNN (x, y) + energies                  median 0.68 m (seeds 0.67-0.71)  P90 0.94 m  <0.5 m  23 %  | median of the positions 0.69 m
+  energies alone                         median 0.70 m (seeds 0.69-0.73)  P90 0.94 m  <0.5 m  20 %  | median of the positions 0.71 m
+New part trained on the 59 training positions, test (12 positions)
+  CNN hammer_x100 as it is               median 0.46 m (seeds 0.46-0.46)  P90 0.76 m  <0.5 m  54 %  | median of the positions 0.49 m
+  head on CNN features, no energies      median 0.46 m (seeds 0.45-0.48)  P90 0.78 m  <0.5 m  56 %  | median of the positions 0.45 m
+  TWO BRANCHES: CNN features + energies  median 0.39 m (seeds 0.38-0.41)  P90 0.68 m  <0.5 m  67 %  | median of the positions 0.37 m
+  head on CNN (x, y), no energies        median 0.53 m (seeds 0.53-0.54)  P90 0.93 m  <0.5 m  45 %  | median of the positions 0.54 m
+  CNN (x, y) + energies                  median 0.46 m (seeds 0.41-0.50)  P90 0.84 m  <0.5 m  58 %  | median of the positions 0.48 m
+  energies alone                         median 0.45 m (seeds 0.40-0.53)  P90 0.78 m  <0.5 m  59 %  | median of the positions 0.46 m
+5-fold CV over the 77 positions (new part only: the frozen CNN was trained with hits of 59 of them, moved elsewhere)
+  CNN hammer_x100 as it is               median 0.44 m (seeds 0.44-0.44)  P90 0.76 m  <0.5 m  60 %  | median of the positions 0.43 m
+  head on CNN features, no energies      median 0.52 m (seeds 0.52-0.53)  P90 0.87 m  <0.5 m  46 %  | median of the positions 0.52 m
+  TWO BRANCHES: CNN features + energies  median 0.38 m (seeds 0.37-0.39)  P90 0.71 m  <0.5 m  67 %  | median of the positions 0.38 m
+  head on CNN (x, y), no energies        median 0.57 m (seeds 0.57-0.58)  P90 0.98 m  <0.5 m  42 %  | median of the positions 0.55 m
+  CNN (x, y) + energies                  median 0.43 m (seeds 0.42-0.44)  P90 0.80 m  <0.5 m  59 %  | median of the positions 0.40 m
+  energies alone                         median 0.44 m (seeds 0.43-0.45)  P90 0.77 m  <0.5 m  58 %  | median of the positions 0.42 m

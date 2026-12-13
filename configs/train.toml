@@ -16,8 +16,8 @@ window_stride = 4800            # [samples] training: shift between two consecut
                                 # [0, window_stride), drawn again at every epoch, so all the starting points are seen
 val_stride = 2400               # [samples] validation: shift between two consecutive windows, one frame, fixed windows
                                 # without offset, so that the validation loss is comparable between epochs and runs
-dist_scale = 4.0                # [m] the distance target is d / dist_scale: in the 4 x 4 m square with the array centre
-                                # in its centre d is at most ~2.83 m, so the target is at most ~0.7 (was 70 for 70 x 70 m)
+dist_scale = 4.0                # [m] the position target is (x, y) from the array centre / dist_scale, output of a tanh: in the
+                                # 4 x 4 m square x and y are at most 2 m, so the target is at most 0.5 (was 70 for 70 x 70 m)
 
 [training]
 batch_size = 128

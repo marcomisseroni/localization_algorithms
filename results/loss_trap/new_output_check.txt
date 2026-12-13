@@ -1,0 +1,8 @@
+seed 0 step 1000 | train loss 0.309 | val F1 99.6 % median error 2.08 m angle 98.5 deg
+seed 0 step 2000 | train loss 0.245 | val F1 99.5 % median error 1.82 m angle 55.6 deg
+seed 0 step 3000 | train loss 0.228 | val F1 99.3 % median error 1.82 m angle 59.2 deg
+seed 0 step 4000 | train loss 0.222 | val F1 99.3 % median error 1.73 m angle 55.7 deg
+seed 1 step 1000 | train loss 0.304 | val F1 99.6 % median error 1.85 m angle 28.3 deg
+seed 1 step 2000 | train loss 0.244 | val F1 99.7 % median error 1.73 m angle 53.5 deg
+seed 1 step 3000 | train loss 0.230 | val F1 99.4 % median error 1.94 m angle 46.0 deg
+seed 1 step 4000 | train loss 0.223 | val F1 99.6 % median error 1.84 m angle 53.7 deg

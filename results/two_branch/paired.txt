@@ -1,0 +1,4 @@
+val + test, never seen by any part: two branches vs CNN        18 positions | better in 13 | mean difference -4 cm (95 % -13 .. +6)
+val + test: two branches vs head without energies              18 positions | better in 12 | mean difference -6 cm (95 % -16 .. +5)
+CV: two branches vs CNN                                        77 positions | better in 48 | mean difference -3 cm (95 % -7 .. +1)
+CV: two branches vs head without energies                      77 positions | better in 62 | mean difference -12 cm (95 % -16 .. -8)

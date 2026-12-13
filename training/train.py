@@ -44,18 +44,17 @@ def dataset_info(data_dir: Path) -> tuple[int, int, list]:
 
 def loss_fn(y_pred: torch.Tensor, y_true: torch.Tensor, bce_weight: float, mse_weight: float) -> torch.Tensor:
     """
-    Weighted sum of a detection loss and a position loss, y_pred and y_true are (B, T, 4) = (logit, dx, dy, d).
+    Weighted sum of a detection loss and a position loss, y_pred and y_true are (B, T, 3) = (logit, x, y).
     - detection: binary cross entropy between the logit and the activity of the frame (1 step, 0 no step), mean
       over all the frames of the batch;
-    - position: Euclidean error between the estimated position d * (dx, dy) / |(dx, dy)| (the direction is
-      normalized as in decode_pos) and the true one, both relative to the array centre and divided by dist_scale,
-      mean over the frames with a step only, since the position of a frame without a step has no meaning.
+    - position: Euclidean error between the estimated and the true position (x, y), both relative to the array centre
+      and divided by dist_scale, mean over the frames with a step only, since the position of a frame without a step
+      has no meaning.
     """
     bce = torch.nn.functional.binary_cross_entropy_with_logits(y_pred[:, :, 0], y_true[:, :, 0])
     mask = y_true[:, :, 0] > 0.5
-    u = y_pred[:, :, 1:3] / (torch.linalg.norm(y_pred[:, :, 1:3], dim=-1, keepdim=True) + 1e-8)
-    est_pos = (u * y_pred[:, :, 3:4])[mask]
-    true_pos = (y_true[:, :, 1:3] * y_true[:, :, 3:4])[mask]
+    est_pos = y_pred[:, :, 1:3][mask]           # (n, 2)
+    true_pos = y_true[:, :, 1:3][mask]          # (n, 2)
     mse = torch.mean(torch.linalg.norm(est_pos - true_pos, dim=-1)) if mask.any() else 0
     return bce_weight * bce + mse_weight * mse
 
@@ -70,9 +69,9 @@ def train_one_epoch(model: SELDNet, training_loader: DataLoader, optimizer: torc
     bar = tqdm(training_loader, desc="Training", leave=False)
     for inputs, labels in bar:
         inputs = inputs.to(device)              # (B, N, input_size)
-        labels = labels.to(device)              # (B, T, 4)
+        labels = labels.to(device)              # (B, T, 3)
         optimizer.zero_grad()
-        outputs = model(inputs)                 # (B, T, 4)
+        outputs = model(inputs)                 # (B, T, 3)
         loss = loss_fn(outputs, labels, bce_weight, mse_weight)
         loss.backward()
         optimizer.step()
@@ -84,7 +83,7 @@ def val_one_epoch(model: SELDNet, validation_loader: DataLoader, device: str,
                   bce_weight: float, mse_weight: float) -> tuple[float, np.ndarray, np.ndarray]:
     """
     One pass over the validation set, without updating the weights.
-    Returns the mean loss of the batches and the outputs and targets of every frame, (n_windows, T, 4),
+    Returns the mean loss of the batches and the outputs and targets of every frame, (n_windows, T, 3),
     used to compute the metrics.
     """
     model.eval()
@@ -94,8 +93,8 @@ def val_one_epoch(model: SELDNet, validation_loader: DataLoader, device: str,
     with torch.no_grad():
         for inputs, labels in tqdm(validation_loader, desc="Validation", leave=False):
             inputs = inputs.to(device)          # (B, N, input_size)
-            labels = labels.to(device)          # (B, T, 4)
-            outputs = model(inputs)             # (B, T, 4)
+            labels = labels.to(device)          # (B, T, 3)
+            outputs = model(inputs)             # (B, T, 3)
             loss = loss_fn(outputs, labels, bce_weight, mse_weight)
             running_loss += loss.item()
             preds.append(outputs.cpu().numpy())
@@ -110,10 +109,9 @@ def frame_metrics(y_pred: np.ndarray, y_true: np.ndarray, det_thr: float, dist_s
     - localization of the frames with a step that are detected: median distance [m] between the estimated and the
       true position (relative to the array centre) and median error of the direction [deg].
     """
-    # y_pred, y_true: (n_windows, T, 4)
-    pred = y_pred.reshape(-1, 4)
-    true = y_true.reshape(-1, 4)
-    norm_pred = np.linalg.norm(pred[:, 1:3], axis=1)
+    # y_pred, y_true: (n_windows, T, 3)
+    pred = y_pred.reshape(-1, 3)
+    true = y_true.reshape(-1, 3)
     detected = 1 / (1 + np.exp(-pred[:, 0])) > det_thr
     active = true[:, 0] > 0.5
     tp = np.sum(detected & active)
@@ -122,11 +120,11 @@ def frame_metrics(y_pred: np.ndarray, y_true: np.ndarray, det_thr: float, dist_s
     f1 = 2 * precision * recall / max(precision + recall, 1e-12)
     both = detected & active
     if(both.any()):
-        u_pred = pred[both, 1:3] / norm_pred[both, None]            # (n, 2) unit vectors
-        pos_pred = u_pred * pred[both, 3:4] * dist_scale            # (n, 2) [m] from the array centre
-        pos_true = true[both, 1:3] * true[both, 3:4] * dist_scale   # (n, 2) [m] from the array centre
+        pos_pred = pred[both, 1:3] * dist_scale                     # (n, 2) [m] from the array centre
+        pos_true = true[both, 1:3] * dist_scale                     # (n, 2) [m] from the array centre
         error = np.median(np.linalg.norm(pos_pred - pos_true, axis=1))
-        cos = np.clip(np.sum(u_pred * true[both, 1:3], axis=1), -1, 1)
+        norms = np.linalg.norm(pos_pred, axis=1) * np.linalg.norm(pos_true, axis=1)
+        cos = np.clip(np.sum(pos_pred * pos_true, axis=1) / np.maximum(norms, 1e-12), -1, 1)
         angle = np.median(np.degrees(np.arccos(cos)))
     else:
         error = np.nan
@@ -213,6 +211,7 @@ def main() -> None:
                 "sensor_pos": sensor_pos,
                 "input_size": train_conf["window"]["input_size"],
                 "T": T,
+                "output": seld_net.output,  # xy = (logit, x, y), read by CNNAttention to decode the estimates
                 "labels": "step_onset",     # active frame = a step arrives in it (onsets of pool.json, loader.py)
                 "dist_scale": train_conf["window"]["dist_scale"],
                 "input_norm": INPUT_NORM,

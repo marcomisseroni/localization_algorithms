@@ -1,0 +1,15 @@
+current    cdist lr 0.001 seed 0 step   800 | project loss (train) 0.308 | mean estimated distance 0.01 m | val real 2.06 m | 23 s
+current    cdist lr 0.001 seed 0 step  1600 | project loss (train) 0.309 | mean estimated distance 0.00 m | val real 2.06 m | 44 s
+current    cdist lr 0.001 seed 0 step  2400 | project loss (train) 0.309 | mean estimated distance 0.00 m | val real 2.06 m | 65 s
+current    cdist lr 0.001 seed 0 step  3200 | project loss (train) 0.307 | mean estimated distance 0.00 m | val real 2.06 m | 87 s
+current    cdist lr 0.001 seed 0 step  4000 | project loss (train) 0.307 | mean estimated distance 0.00 m | val real 2.06 m | 108 s
+direction  cdist lr 0.001 seed 0 step   800 | project loss (train) 0.308 | mean estimated distance 0.04 m | val real 2.06 m | 22 s
+direction  cdist lr 0.001 seed 0 step  1600 | project loss (train) 0.272 | mean estimated distance 0.68 m | val real 1.28 m | 43 s
+direction  cdist lr 0.001 seed 0 step  2400 | project loss (train) 0.246 | mean estimated distance 0.82 m | val real 1.40 m | 65 s
+direction  cdist lr 0.001 seed 0 step  3200 | project loss (train) 0.236 | mean estimated distance 0.86 m | val real 1.43 m | 87 s
+direction  cdist lr 0.001 seed 0 step  4000 | project loss (train) 0.230 | mean estimated distance 0.88 m | val real 1.15 m | 108 s
+separate   cdist lr 0.001 seed 0 step   800 | project loss (train) 0.402 | mean estimated distance 1.53 m | val real 1.08 m | 21 s
+separate   cdist lr 0.001 seed 0 step  1600 | project loss (train) 0.293 | mean estimated distance 1.53 m | val real 1.04 m | 43 s
+separate   cdist lr 0.001 seed 0 step  2400 | project loss (train) 0.281 | mean estimated distance 1.54 m | val real 1.04 m | 64 s
+separate   cdist lr 0.001 seed 0 step  3200 | project loss (train) 0.217 | mean estimated distance 1.53 m | val real 0.79 m | 86 s
+separate   cdist lr 0.001 seed 0 step  4000 | project loss (train) 0.192 | mean estimated distance 1.53 m | val real 0.71 m | 108 s
