@@ -304,13 +304,15 @@ one frame every ~2400 samples (~0.31 s at 7680 Hz): `(logit, x, y)`, the detecti
 - **Window alignment**: the training windows start at multiples of `window_stride` (2400 samples) from the beginning
   of the recording, and the network works only with windows aligned in the same way (a shift of 1200 samples gives
   errors of ~20 m).
-- **Input normalization**: `normalize_input` divides every window by its maximum absolute value over all the sensors,
-  in training and in inference. The physical amplitude changes by orders of magnitude with the distance, and without
-  it the validation is unstable. It uses only the current window, so it works in real time.
+- **Input normalization**: `normalize_input(x, mode)`, the same function in training (`loader.py`) and in inference. `log_env` (default, new trainings):
+  window divided by its maximum, squared, averaged over 5 samples, logarithm, then zero mean and unit variance per sensor: the onset of weak
+  and strong sensors becomes comparable and the amplitude ratios disappear (`results/log_envelope/README.md`). `max_abs` (older checkpoints): only
+  the division by the maximum over all the sensors. The mode is saved in the checkpoint (`input_norm`), so each one gets its own input. It uses only the
+  current window, so it works in real time.
 - **Weights**: the network does not receive the sensor positions, so there is one checkpoint per configuration in
   `weights_dir`. `find_checkpoint` chooses the one trained with the same `sensor_pos` of the data (`.tmp.pt` files and
-  checkpoints without `sensor_pos` are ignored). The constructor stops if the number of sensors, `fs`, the band or the
-  input normalization differ from the training, and takes `input_size` and `dist_scale` from the checkpoint;
+  checkpoints without `sensor_pos` are ignored). The constructor stops if the number of sensors, `fs`, or the band
+  differ from the training, or if the input normalization is unknown, and takes `input_size` and `dist_scale` from the checkpoint;
   `load_block_from_det` accepts only blocks of `input_size` samples.
 - **Initialization**: `init_weights` sets Conv1d and Linear layers to the PyTorch default (uniform in
   `±1 / √fan_in`). With Xavier the ReLU of the distance output got stuck at 0 (median error 27.7 m).
