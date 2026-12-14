@@ -153,6 +153,10 @@ Floor waves (all options of `simulate()`, defaults = original behaviour):
 - `delay_error_std` [s]: random Gaussian error of the arrival time, drawn for every sensor and recording (saved as `delay_errors`),
   to imitate a real floor that differs from one constant speed; 0 = none. `generate_dataset.py` uses 0.22 ms.
 
+- `sensor_snr_db` `(min, max)` [dB]: every sensor of every recording has its own SNR, uniform in the range and referred to its own power
+  (`snr_db` is not used). With the same noise on every sensor the SNR depends on the distance, and the network learns the position from it
+  instead of the delays. `generate_dataset.py` uses `SENSOR_SNR_DB = (5, 35)`.
+
 ### Dataset format
 
 ```

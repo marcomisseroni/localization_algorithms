@@ -58,9 +58,13 @@ C_RANGE = (1400.0, 1800.0) # [m/s] range of the uniform distribution of "fixed_d
                             # measured with the hammer in 850-2400 Hz (1593 m/s); it was 850-1200
 DELAY_ERROR_STD = 0.22e-3   # [s] random error of the arrival time of every sensor: the delays between two sensors measured on
                             # the floor differ from one constant speed by ~0.31 ms RMS = 0.22 * sqrt(2); 0 = ideal delays
+SENSOR_SNR_DB = (5.0, 35.0)    # [dB] SNR of every sensor, uniform and independent of the distance: with the same noise on every sensor
+                            # the network reads the position from the SNR and ignores the delays. This range gives in 850-2400 Hz hits
+                            # 20-50 dB above the noise (5-95 %), the hammer recordings 23-57 dB. None = same noise on every sensor (20 dB)
 SPEED_TAG = {"fixed": f"c{C:.0f}", "profile": "prof", "distribution": "dist",
              "fixed_distribution": f"cdist{C_RANGE[0]:.0f}-{C_RANGE[1]:.0f}"}
 DELAY_TAG = f"err{1e6 * DELAY_ERROR_STD:.0f}us" if DELAY_ERROR_STD > 0 else ""
+SNR_TAG = "20db" if SENSOR_SNR_DB is None else f"snr{SENSOR_SNR_DB[0]:.0f}-{SENSOR_SNR_DB[1]:.0f}"
 SPEED_FILE = ROOT / "sim" / "speed" / "2026-11-30_12-47-03_802005769_vel_z.yaml"
 BAND_EDGES = np.geomspace(850.0, 2400.0, 9).tolist()
 
@@ -85,7 +89,7 @@ BAND_EDGES = np.geomspace(850.0, 2400.0, 9).tolist()
 # 4 x 4 m square, one sensor in every corner of the room (ROOM_DIM): side 4 m, aperture (diagonal) 5.66 m
 # Name: sq4x4<SPEED_TAG>_10db, the tag of SPEED_MODE tells apart the datasets of the same array
 SENSOR_POS = {
-    f"sq4x4{SPEED_TAG[SPEED_MODE]}{DELAY_TAG}_20db": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
+    f"sq4x4{SPEED_TAG[SPEED_MODE]}{DELAY_TAG}_{SNR_TAG}": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
 }
 
 def grid(n_side: int, centered: bool, seed: int) -> np.ndarray:
@@ -110,7 +114,13 @@ def grid(n_side: int, centered: bool, seed: int) -> np.ndarray:
     pos[:, :2] = np.clip(pos[:, :2], MARGIN, ROOM_DIM[0] - MARGIN)
     return pos
 
-def make_dataset(out_dir: Path, sensor_pos: np.ndarray, source_pos: np.ndarray, snr_db: float, seed: int) -> None:
+def conf_snr(conf: str) -> int | None:
+    """
+    SNR [dB] at the end of the name of the configuration (e.g. sq4x4c1593_20db), None with SENSOR_SNR_DB.
+    """
+    return None if SENSOR_SNR_DB is not None else int(conf.rsplit("_", 1)[-1].split("db")[0])
+
+def make_dataset(out_dir: Path, sensor_pos: np.ndarray, source_pos: np.ndarray, snr_db: float | None, seed: int) -> None:
     """
     Simulate one dataset, skipped if it already exists (dataset.json is written only at the end of a simulation).
     """
@@ -122,7 +132,7 @@ def make_dataset(out_dir: Path, sensor_pos: np.ndarray, source_pos: np.ndarray, 
     simulate(out_dir, sensor_pos, source_pos, FS, snr_db, room=tuple(ROOM_DIM), seed=seed,
              overwrite=True, signal_pool=SIGNAL_POOL, c=C, speed_mode=SPEED_MODE, speed_file=SPEED_FILE,
              band_edges=BAND_EDGES, decay_exponent=DECAY_EXPONENT, attenuation=ATTENUATION, c_range=C_RANGE,
-             delay_error_std=DELAY_ERROR_STD)
+             delay_error_std=DELAY_ERROR_STD, sensor_snr_db=SENSOR_SNR_DB)
 
 def generate_val_datasets() -> None:
     """
@@ -130,7 +140,7 @@ def generate_val_datasets() -> None:
     """
     source_pos = grid(VAL_GRID_SIDE, centered=True, seed=SEED + 1)
     for conf, sensor_pos in SENSOR_POS.items():
-        snr_db = int(conf.rsplit("_", 1)[-1].split("db")[0])
+        snr_db = conf_snr(conf)
         make_dataset(VALIDATION_DIR / conf, sensor_pos, source_pos, snr_db, SEED + 1)
 
 def generate_train_datasets() -> None:
@@ -144,7 +154,7 @@ def generate_train_datasets() -> None:
     source_pos[:, 0] = rng.uniform(MARGIN, ROOM_DIM[0] - MARGIN, training_dim)
     source_pos[:, 1] = rng.uniform(MARGIN, ROOM_DIM[1] - MARGIN, training_dim)
     for conf, sensor_pos in SENSOR_POS.items():
-        snr_db = int(conf.rsplit("_", 1)[-1].split("db")[0])
+        snr_db = conf_snr(conf)
         make_dataset(TRAINING_DIR / conf, sensor_pos, source_pos, snr_db, SEED + 2)
 
 def generate_test_datasets() -> None:
@@ -153,7 +163,7 @@ def generate_test_datasets() -> None:
     """
     source_pos = grid(TEST_GRID_SIDE, centered=False, seed=SEED + 3)
     for conf, sensor_pos in SENSOR_POS.items():
-        snr_db = int(conf.rsplit("_", 1)[-1].split("db")[0])
+        snr_db = conf_snr(conf)
         make_dataset(TEST_DIR / conf, sensor_pos, source_pos, snr_db, SEED + 3)
 
 def training_size() -> int:

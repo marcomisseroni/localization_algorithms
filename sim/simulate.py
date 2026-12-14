@@ -15,6 +15,7 @@ FORMAT_VERSION = 3
 SIGNAL_RNG_KEY = 1      # second word of the seed of the generator of the signal choice, separate from the noise one
 SPEED_RNG_KEY = 2       # second word of the seed of the generator of the speed curves ("distribution")
 DELAY_RNG_KEY = 3       # second word of the seed of the generator of the delay errors (delay_error_std)
+SNR_RNG_KEY = 4         # second word of the seed of the generator of the SNR of every sensor (sensor_snr_db)
 SPEED_MODES = ("fixed", "profile", "distribution", "fixed_distribution")
 
 def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray, fs: int, snr_db: float | np.ndarray | None,
@@ -23,7 +24,8 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
              wall_absorption: float = 0.35, reflection_order: int = 2, seed: int = 0, overwrite: bool = False,
              speed_mode: str = "fixed", speed_file: str | Path | None = None, band_edges: list[float] | None = None,
              decay_exponent: float = 1.0, attenuation: float | list[float] = 0.0,
-             c_range: tuple[float, float] | None = None, delay_error_std: float = 0.0) -> Path:
+             c_range: tuple[float, float] | None = None, delay_error_std: float = 0.0,
+             sensor_snr_db: tuple[float, float] | None = None) -> Path:
     """
     Simulate one recording for every source position and write the dataset in out_dir:
         dataset.json    common information (fs, sensor positions, simulation parameters) and the list of the recordings,
@@ -61,6 +63,10 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
     delay_error_std: standard deviation [s] of a random error of the arrival time, Gaussian, drawn for every sensor and every
     recording (generator separate from the others): the difference between the real floor and one constant speed. The
     error of the delay between two sensors is sqrt(2) times larger. 0 = no error, same datasets as before.
+    sensor_snr_db: (min, max) [dB]. If given, snr_db is not used: every sensor of every recording has its own SNR, uniform in this
+    range, referred to the power of that sensor during the event. With snr_db the noise is the same on every sensor, so the SNR of
+    a sensor depends on its distance and a network can read the position from it, also when the amplitudes are normalized;
+    here the SNR says nothing about the position, only the delays do.
     With the defaults (fixed, no bands, decay_exponent 1, attenuation 0) the result is the same as before.
     Returns out_dir.
     """
@@ -72,7 +78,7 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
         raise ValueError(f"sensor_pos must be (N, 3), got {sensor_pos.shape}")
     if(source_pos.shape[1] != 3):
         raise ValueError(f"source_pos must be (R, 3), got {source_pos.shape}")
-    if(snr_db is None):
+    if(snr_db is None or sensor_snr_db is not None):
         snr = [None] * R
     else:
         snr = np.broadcast_to(np.asarray(snr_db, dtype=float), (R,))
@@ -99,6 +105,9 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
     if(delay_error_std < 0):
         raise ValueError(f"delay_error_std must not be negative, got {delay_error_std}")
     delay_errors = np.random.default_rng([seed, DELAY_RNG_KEY]).normal(0.0, delay_error_std, (R, sensor_pos.shape[0]))  # (R, N) [s]
+    sensor_snr = None
+    if(sensor_snr_db is not None):
+        sensor_snr = np.random.default_rng([seed, SNR_RNG_KEY]).uniform(*sensor_snr_db, (R, sensor_pos.shape[0]))      # (R, N) [dB]
     rec_signals = choose_signals(signal, signal_pool, R, seed)
     audio_cache = {}        # path -> audio, every signal of the pool is read once
     rng = np.random.default_rng(seed)
@@ -115,12 +124,15 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
         x = simulate_recording(audio, sensor_pos, source_pos[r], rec_config).signals   # (L, N)
         if(snr[r] is not None):
             x = add_noise(x, snr[r], rng)
+        if(sensor_snr is not None):
+            x = add_sensor_noise(x, sensor_snr[r], rng)
         file_name = f"rec{r:04d}.wav"
         wavfile.write(out_dir / file_name, fs, x.astype(np.float32))
         recordings.append({
             "file": file_name,
             "source_pos": source_pos[r].tolist(),
             "snr_db": None if snr[r] is None else float(snr[r]),
+            "sensor_snr_db": None if sensor_snr is None else [round(float(v), 2) for v in sensor_snr[r]],
             "n_samples": x.shape[0],
             "signal": signal_name(rec_signals[r]),
             "band_speeds": None if speeds is None else [round(float(v), 2) for v in speeds[r]],
@@ -141,6 +153,7 @@ def simulate(out_dir: str | Path, sensor_pos: np.ndarray, source_pos: np.ndarray
             "band_edges": None if edges is None else list(edges),
             "decay_exponent": decay_exponent,
             "delay_error_std": delay_error_std,
+            "sensor_snr_db": None if sensor_snr_db is None else [float(v) for v in sensor_snr_db],
             "attenuation": att if band_att is None else list(band_att),
             "model": model,
             "room": list(room),
@@ -238,12 +251,27 @@ def add_noise(x: np.ndarray, snr_db: float, rng: np.random.Generator) -> np.ndar
     (|x| above 1% of its peak), so that the silence around the event does not lower it.
     """
     # x: (L, N)
+    noise_std = np.sqrt(max(event_powers(x)) / 10**(snr_db / 10))
+    return x + noise_std * rng.standard_normal(x.shape)
+
+def add_sensor_noise(x: np.ndarray, snr_db: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """
+    Add white Gaussian noise with a different SNR on every sensor, snr_db (N,), each referred to the power of that sensor.
+    """
+    # x: (L, N)
+    noise_std = np.sqrt(np.array(event_powers(x)) / 10**(snr_db / 10))      # (N,)
+    return x + noise_std * rng.standard_normal(x.shape)
+
+def event_powers(x: np.ndarray) -> list[float]:
+    """
+    Mean power of every sensor over its active samples (|x| above 1% of its peak).
+    """
+    # x: (L, N)
     powers = []
     for ch in range(x.shape[1]):
         active = np.abs(x[:, ch]) > 0.01 * np.max(np.abs(x[:, ch]))
         powers.append(np.mean(x[active, ch]**2))
-    noise_std = np.sqrt(max(powers) / 10**(snr_db / 10))
-    return x + noise_std * rng.standard_normal(x.shape)
+    return powers
 
 def signal_name(signal: str | Path) -> str:
     """
