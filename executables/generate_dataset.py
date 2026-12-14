@@ -10,7 +10,8 @@ from scipy.io import wavfile
 #   "simulation"  acoustic simulator with the signal pool, configurations of SENSOR_POS
 #   "measured"    recorded hammer hits moved to new positions by changing the delays -> MEASURED_CONF
 SOURCE = "simulation"
-VAL_SPLIT = 0.01734         # x10: 256 validation / 14508 training positions, 0.001761 = x100: 256 validation / 145116 training positions (0.15 = x1: 1451, 0.0058466 = x30: 43530)
+VAL_SPLIT = 0.0058466       # x30: 256 validation / 43530 training positions (0.15 = x1: 1451, 0.01734 = x10: 14508, 0.001761 = x100: 145116)
+SIZE_TAG = "_x30"           # end of the name of the simulated configurations, to change with VAL_SPLIT ("" = the x10 datasets)
 
 # SOURCE = "measured": every random position takes a hit of a random recorded position
 MEASURED_SOURCE = "hammer"  # datasets of executables/augmented_dataset.py in data/{training,validation,test}/
@@ -89,7 +90,7 @@ BAND_EDGES = np.geomspace(850.0, 2400.0, 9).tolist()
 # 4 x 4 m square, one sensor in every corner of the room (ROOM_DIM): side 4 m, aperture (diagonal) 5.66 m
 # Name: sq4x4<SPEED_TAG>_10db, the tag of SPEED_MODE tells apart the datasets of the same array
 SENSOR_POS = {
-    f"sq4x4{SPEED_TAG[SPEED_MODE]}{DELAY_TAG}_{SNR_TAG}": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
+    f"sq4x4{SPEED_TAG[SPEED_MODE]}{DELAY_TAG}_{SNR_TAG}{SIZE_TAG}": np.array([[0.0, 0.0, Z], [4.0, 0.0, Z], [4.0, 4.0, Z], [0.0, 4.0, Z]]),
 }
 
 def grid(n_side: int, centered: bool, seed: int) -> np.ndarray:
@@ -118,7 +119,7 @@ def conf_snr(conf: str) -> int | None:
     """
     SNR [dB] at the end of the name of the configuration (e.g. sq4x4c1593_20db), None with SENSOR_SNR_DB.
     """
-    return None if SENSOR_SNR_DB is not None else int(conf.rsplit("_", 1)[-1].split("db")[0])
+    return None if SENSOR_SNR_DB is not None else int(conf.removesuffix(SIZE_TAG).rsplit("_", 1)[-1].split("db")[0])
 
 def make_dataset(out_dir: Path, sensor_pos: np.ndarray, source_pos: np.ndarray, snr_db: float | None, seed: int) -> None:
     """
