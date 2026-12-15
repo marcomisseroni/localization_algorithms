@@ -9,13 +9,13 @@ from scipy.io import wavfile
 # Where the signals come from:
 #   "simulation"  acoustic simulator with the signal pool, configurations of SENSOR_POS
 #   "measured"    recorded hammer hits moved to new positions by changing the delays -> MEASURED_CONF
-SOURCE = "simulation"
-VAL_SPLIT = 0.0058466       # x30: 256 validation / 43530 training positions (0.15 = x1: 1451, 0.01734 = x10: 14508, 0.001761 = x100: 145116)
-SIZE_TAG = "_x30"           # end of the name of the simulated configurations, to change with VAL_SPLIT ("" = the x10 datasets)
+SOURCE = "measured"
+VAL_SPLIT = 0.01734         # x10: 256 validation / 14508 training positions (0.15 = x1: 1451, 0.0058466 = x30: 43530, 0.001761 = x100: 145116)
+SIZE_TAG = ""               # end of the name of the simulated configurations, to change with VAL_SPLIT ("" = the x10 datasets)
 
 # SOURCE = "measured": every random position takes a hit of a random recorded position
-MEASURED_SOURCE = "hammer"  # datasets of executables/augmented_dataset.py in data/{training,validation,test}/
-MEASURED_CONF = "hammer_x100_cdist"
+MEASURED_SOURCE = "hammer2" # datasets of executables/augmented_dataset.py in data/{training,validation,test}/
+MEASURED_CONF = "hammer2_x10"
 MEASURED_C = 1593.0         # [m/s] real speed of the floor, fitted on the delays of the training hits (results/floor_tests/README.md)
 MEASURED_C_RANGE = (1400.0, 1800.0)     # [m/s] speed of the delays of the new position, uniform, drawn per recording
                                         # (MEASURED_C, MEASURED_C) = constant speed, as in hammer_x100

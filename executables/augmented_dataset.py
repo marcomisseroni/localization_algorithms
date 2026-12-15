@@ -16,13 +16,13 @@ from scipy.io import wavfile
 ROOT = Path(__file__).parent.parent
 SOURCE_DIR = ROOT / "data" / "measured" / "nn_test_hammer"
 DEFAULT_CONF_PATH = ROOT / "configs" / "default.toml"
-CONFIGURATION = "hammer"        # output: data/{training,validation,test}/<CONFIGURATION>/
+CONFIGURATION = "hammer2"       # output: data/{training,validation,test}/<CONFIGURATION>/
 SPLIT_DIRS = {"training": ROOT / "data" / "training",
               "validation": ROOT / "data" / "validation",
               "test": ROOT / "data" / "test"}
-N_TEST = 12                     # source positions of the test split
-N_VAL = 6                       # source positions of the validation split, all the others go to training
-SEED = 0                        # seed of the random split of the positions
+N_TEST = 24                     # source positions of the test split (155 positions with the recordings of 12/15)
+N_VAL = 12                      # source positions of the validation split, all the others go to training
+SEED = 1                        # seed of the random split of the positions
 HIT_THRESHOLD = 10.0            # a hit is a peak of the envelope above HIT_THRESHOLD x its median (the noise level)
 MIN_HIT_GAP_S = 0.3             # [s] minimum distance between two hits (the hammer hits are ~0.6-1.1 s apart)
 
