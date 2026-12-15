@@ -1,14 +1,66 @@
+import tomllib
 import numpy as np
 import torch
 import math
 
 from scipy.ndimage import uniform_filter1d
+from scipy import signal as sps
 from localization.base import Localizer
 from typing import override
 from torch import nn
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
+CONF_PATH = ROOT / "configs" / "default.toml"
+
+ENERGY_BANDS = 8            # bands of the energy branch, log spaced inside the band of default.toml
+ENERGY_HIDDEN = 32          # outputs of the MLP of the energy branch, concatenated to the 128 features of every frame
+
+def load_conf(conf_path: Path) -> dict:
+    """
+    Load default.toml file.
+    """
+    with open(conf_path, "rb") as f:
+        data = tomllib.load(f)
+    return data
+
+def band_limits(conf: dict) -> np.ndarray:
+    """
+    Returns the ENERGY_BANDS + 1 edges [Hz] of the bands, log spaced in the band of default.toml: band i goes from
+    bands[i] to bands[i + 1].
+    """
+    start = conf["band"]["low_cutoff"]
+    stop = conf["band"]["high_cutoff"]
+    bands = np.geomspace(start, stop, ENERGY_BANDS + 1)     # (ENERGY_BANDS + 1,)
+    return bands
+
+def create_filters(bands: np.ndarray, conf: dict, fs: int) -> list[np.ndarray]:
+    """
+    Creates one causal Butterworth band-pass (order of default.toml, second-order sections) for each band between
+    consecutive edges of bands.
+    """
+    filters = []
+    for i in range(len(bands) - 1):
+        filters.append(sps.butter(conf["band"]["filter_order"], [bands[i], bands[i + 1]], btype="bandpass", fs=fs,
+                                  output="sos"))
+    return filters
+
+def band_energies(x: np.ndarray, sos: list[np.ndarray], frame: int) -> np.ndarray:
+    """
+    Input of the energy branch for one window x (N, L) of the signal, before normalize_input: for every frame of
+    frame samples, every sensor and every band, log10 of the mean energy (causal filter on the window), minus the
+    mean over the sensors band by band, so only the ratios between the sensors are kept.
+    Returns (T, bands * N) float32, T = L // frame.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    n_sensors = x.shape[0]
+    T = x.shape[1] // frame
+    y = np.stack([sps.sosfilt(s, x, axis=1) for s in sos])                     # (bands, N, L)
+    y = y[:, :, :T * frame].reshape(len(sos), n_sensors, T, frame)              # (bands, N, T, frame)
+    e = np.log10(np.mean(y ** 2, axis=3) + 1e-20)                               # (bands, N, T)
+    e -= np.mean(e, axis=1, keepdims=True)                                      # (bands, N, T) ratios between sensors
+    return e.transpose(2, 0, 1).reshape(T, -1).astype(np.float32)              # (T, bands * N)
+
 
 class ConvBlock(nn.Module):
     """
@@ -79,11 +131,19 @@ class SELDNet(nn.Module):
     - "polar": direction and distance -> (logit, dx, dy, d), only to load the checkpoints trained before "xy". The position
       d * direction has no gradient on the direction when d = 0: with the moved hits the training stopped there, always
       answering the centre.
+    n_energy: number of band energies per frame (sensors x bands, see band_energies), 0 = no energy branch. With the
+    branch, the energies of every frame go through energy_block (n_energy -> ENERGY_HIDDEN, ReLU), whose output is
+    concatenated to the 128 features of the frame after att_blocks, before fc_block. Without it the network is the one
+    of before, with the same names of the weights, so the old checkpoints are read and give the same estimates.
+    frozen_cnn: set by train.py when conv_blocks and att_blocks come from a trained checkpoint and are not trained:
+    they stay in eval() also in train() (BatchNorm statistics and dropout fixed), only energy_block and fc_block learn.
     """
-    def __init__(self, in_size: int, dropout: float = 0.05, output: str = "xy"):
+    def __init__(self, in_size: int, dropout: float = 0.05, output: str = "xy", n_energy: int = 0):
         super().__init__()
         if(output not in ("xy", "polar")):
             raise ValueError(f"Unknown output {output}: xy or polar")
+        self.n_energy = n_energy
+        self.frozen_cnn = False
         self.output = output
         # (out_ch, pool, stride, kernel), output shape of each block for input (B, in_size, L)
         CONV_PARAMS = [
@@ -106,17 +166,38 @@ class SELDNet(nn.Module):
         self.att_blocks = nn.Sequential(*blocks)
 
         blocks = []
-        blocks.append(nn.Linear(128, 128))
+        if(self.n_energy > 0):
+            self.energy_block = nn.Sequential(nn.Linear(n_energy, ENERGY_HIDDEN), nn.ReLU())
+            blocks.append(nn.Linear(128 + ENERGY_HIDDEN, 128))
+        else:
+            blocks.append(nn.Linear(128, 128))
         blocks.append(nn.ReLU())
         blocks.append(nn.Linear(128, 3 if output == "xy" else 4))
         self.fc_block = nn.Sequential(*blocks)
         self.apply(init_weights)
     
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (B, in_size, L)
+    def train(self, mode: bool = True) -> "SELDNet":
+        """
+        As nn.Module.train (eval() calls train(False)), but with frozen_cnn conv_blocks and att_blocks stay in eval():
+        BatchNorm keeps the statistics of the trained CNN and the dropout stays off while the rest is trained.
+        """
+        super().train(mode)
+        if(self.frozen_cnn):
+            self.conv_blocks.eval()
+            self.att_blocks.eval()
+        return self
+
+    def forward(self, x: torch.Tensor, energy: torch.Tensor | None = None) -> torch.Tensor:
+        # x: (B, in_size, L)  energy: (B, T, n_energy), only with the energy branch (ignored without it)
         x = self.conv_blocks(x)     # (B, 128, ~L / 2400)
         x = x.transpose(1, 2)       # (B, T, 128)  T = ~L / 2400
         x = self.att_blocks(x)      # (B, T, 128)
+        if(self.n_energy > 0):
+            # One energy vector per frame of the CNN: missing or shifted frames would be concatenated silently
+            if(energy is None or energy.shape[1] != x.shape[1]):
+                got = None if energy is None else tuple(energy.shape)
+                raise ValueError(f"The network has the energy branch: energies (B, {x.shape[1]}, {self.n_energy}) needed, got {got}")
+            x = torch.cat([x, self.energy_block(energy)], dim=-1)     # (B, T, 128 + ENERGY_HIDDEN)
         x = self.fc_block(x)        # (B, T, 3)  (B, T, 4) with output "polar"
         logit = x[:, :, 0:1]            # (B, T, 1)  detection logit, no activation: sigmoid in the loss / inference
         if(self.output == "xy"):
@@ -148,6 +229,8 @@ class CNNAttention(Localizer):
     (number of sensors, fs, filter, input_size, dist_scale), that must be the same used here.
     checkpoint_name: configuration of the training (e.g. sq4x4dist_10db), chooses <checkpoint_name>.pt when more
     than one checkpoint has the same sensor positions and band (e.g. speed profile and speed distribution).
+    Checkpoints with "energy_branch" true get also the band energies of every block (band_energies, computed before
+    normalize_input with the band of the checkpoint), as in training.
     """
     def __init__(self, sensor_pos: np.ndarray, fs: int, c: float | None, pre_margin: int,
                  room_dim: list[float], low_cutoff: float, high_cutoff: float, det_thr: float, weights_dir: str,
@@ -170,10 +253,17 @@ class CNNAttention(Localizer):
             raise ValueError("Error: input norm not valid")
         self.dist_scale = checkpoint["dist_scale"]
         self.output = checkpoint.get("output", "polar")         # checkpoints before "xy" do not have this field
-        self.model = SELDNet(self.N, output=self.output).to(self.device)
+        self.energy_branch = checkpoint.get("energy_branch", False)    # checkpoints before the branch do not have it
+        if(self.energy_branch):
+            # Same filters of the training: bands and filter order of the band saved in the checkpoint
+            self.energy_sos = create_filters(band_limits(checkpoint["data_params"]), checkpoint["data_params"], self.fs)
+            self.frame_size = self.input_size // checkpoint["T"]    # samples of one output frame, frame of the energies
+        n_energy = self.N * ENERGY_BANDS if self.energy_branch else 0
+        self.model = SELDNet(self.N, output=self.output, n_energy=n_energy).to(self.device)
         self.model.load_state_dict(checkpoint["model_state"])
         self.model.eval()
         self.block = None
+        self.energies = None
         self.det_thr = det_thr
         self.arr_center = self.sensor_pos.mean(axis=0)[0:2]
 
@@ -183,7 +273,11 @@ class CNNAttention(Localizer):
         if(block.shape[0] != self.N or block.shape[1] != self.input_size):
             print(f"Error: wrong dimension of the block {block.shape}, expected ({self.N}, {self.input_size})")
             return None
-        block = normalize_input(block, self.input_norm)         # (N, L)  same normalization of the training
+        self.energies = None
+        if(self.energy_branch):                                 # before the normalization, as in training
+            e = band_energies(block, self.energy_sos, self.frame_size)              # (T, N * bands)
+            self.energies = torch.from_numpy(e).unsqueeze(0).to(self.device)        # (1, T, N * bands)
+        block = normalize_input(block, self.input_norm)        # (N, L)  same normalization of the training
         block = torch.from_numpy(block).float().unsqueeze(0)    # (1, N, L)
         block = block.to(self.device)
         self.block = block                                      # (1, N, L)
@@ -192,13 +286,14 @@ class CNNAttention(Localizer):
     @override
     def reset(self) -> None:
         self.block = None
+        self.energies = None
 
     @override
     def estimate(self) -> np.ndarray | None:
         if(self.block is None):
             return None
         with torch.no_grad():
-            y = self.model(self.block)
+            y = self.model(self.block, self.energies)           # energies None without the energy branch
         y = y.cpu().numpy()
         decode = decode_pos if self.output == "xy" else decode_polar
         median_estimates = []

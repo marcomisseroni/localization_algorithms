@@ -1,0 +1,65 @@
+# Training of the energy branch of SELDNet on real hits, e.g.
+#   python -m training.train hammer2 --train_conf configs/train_energy.toml --energy_branch \
+#       --init checkpoints/hammer2_x10.pt --freeze_cnn --seed 0 --name hammer2_energy_s0
+# As train.toml, but without shift, gain and noise: they change the amplitude ratios between the sensors (or, the
+# shift, their meaning: the amplitudes stay the ones of p while the target is q), the information of the branch
+
+# All the paths are relative to the project root
+
+# Folders written by executables/generate_dataset.py: one subfolder (with dataset.json) per sensor configuration,
+# e.g. data/training/y_7m_10db. One network is trained for every configuration, with the subfolder of the same
+# configuration in train_dir and in val_dir
+[data]
+train_dir = "data/training"
+val_dir = "data/validation"
+
+# Windows cut from the recordings and targets of every frame
+[window]
+input_size = 12000              # samples of every window, multiple of 2400 (one output frame every ~2400 samples): ~1.56 s at 7680 Hz
+window_stride = 4800            # [samples] training: shift between two consecutive windows of the same recording, two
+                                # frames; the first window of every recording starts at a random offset in
+                                # [0, window_stride), drawn again at every epoch, so all the starting points are seen
+val_stride = 2400               # [samples] validation: shift between two consecutive windows, one frame, fixed windows
+                                # without offset, so that the validation loss is comparable between epochs and runs
+dist_scale = 4.0                # [m] the position target is (x, y) from the array centre / dist_scale, output of a tanh: in the
+                                # 4 x 4 m square x and y are at most 2 m, so the target is at most 0.5 (was 70 for 70 x 70 m)
+
+[training]
+batch_size = 128
+lr = 1e-3                       # learning rate of AdamW
+weight_decay = 1e-2             # weight decay of AdamW (decoupled from the gradient), shrinks the weights at every step
+                                # against the memorization of the training positions (1e-2 = PyTorch default of AdamW)
+dropout = 0.2                   # dropout probability of the conv blocks (feature maps) and of the attention weights;
+                                # only in training, off in eval() (was fixed at 0.05)
+max_epochs = 400
+patience = 40                  # early stopping: epochs without improvement of the validation loss
+seed = 0
+factor = 0.1                    # factor by which the learning rate is reduced after patience_lr epochs with no improvement
+patience_lr = 15                # number of epochs without improvement of the validation loss after which the learning
+                                # rate is decreased
+min_lr = 0                      # lower bound for the learning rate
+bce_weight = 0.2                # weight of the detection loss (binary cross entropy on the logit)
+mse_weight = 0.8                # weight of the position loss (Euclidean error on the frames with a step)
+
+# Data augmentation of the training windows only (training/loader.py, FootstepDataset): shift, then gain, then noise
+[augmentation]
+shift_prob = 0.0                # probability that a window is moved from its position p to a random position q by delaying
+                                # the sensors, with target q (0 = off, as needed by hammer_x30: already moved on disk)
+shift_max_m = 6.0               # [m] largest distance between p and q: 6.0 = the whole 4 x 4 m square (run A), 0.5 = only
+                                # near p (run B)
+shift_speed = 1593.0            # [m/s] speed of the delays, fitted on the training hits (850-2400 Hz, causal filter,
+                                # results/floor_tests/README.md)
+gain_prob = 0.0                 # off: the random gain per sensor destroys the amplitude ratios the energy branch reads
+gain_db_max = 15.0              # [dB] gain of every sensor uniform in [-gain_db_max, gain_db_max], independent per
+                                # sensor: the amplitude ratios become unreliable, the delays do not change. kNN on the
+                                # relative channel amplitudes of the hammer (850-2400 Hz) with this jitter on training:
+                                # test median 0.50 / 0.47 / 0.67 / 0.71 / 0.90 m for 0 / 6 / 10 / 15 / 20 dB
+noise_prob = 0.0                # probability that a window gets noise: the other windows stay clean (0 = off)
+snr_db_min = -5.0               # [dB] SNR of the added noise, uniform in [snr_db_min, snr_db_max]: power of the
+snr_db_max = 5.0                # strongest sensor of the WHOLE window / power of the noise (band-pass Gaussian, same
+                                # band of default.toml). A hit is short, so the SNR on the hit (0.16 s) is ~6.6 dB
+                                # higher: -5 / 5 dB here = ~1.6 / 11.6 dB on the hit (the hammer hits already have
+                                # ~10 dB in 850-1250 Hz); relative amplitude of a sensor changed by ~1-2.5 dB (median)
+
+[output]
+checkpoint_dir = "checkpoints"  # best weights and metadata of every configuration in <checkpoint_dir>/<configuration>.pt

@@ -35,6 +35,9 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--out", default=None, help="CSV of the results (default: results/<dataset>_<loc>.csv)")
     parser.add_argument("--config", default=Path(__file__).parent.parent / "configs" / "default.toml",
                         help="parameters of the algorithms (default: configs/default.toml)")
+    parser.add_argument("--checkpoint", default=None,
+                        help="cnn_attention: name of the checkpoint (<name>.pt in weights_dir, without .pt) chosen among "
+                             "those with the same sensors and band (default: the name of the dataset folder)")
     return parser.parse_args()
 
 def load_config(path: Path) -> dict:
@@ -97,8 +100,9 @@ def main() -> None:
         data = json.load(f)
 
     # The network is chosen by sensor positions and band; with more than one match (e.g. speed profile and speed
-    # distribution) the checkpoint named as the dataset folder (<configuration>.pt) is used
-    loc_kwargs = {"checkpoint_name": dataset_path.name} if args.loc == "cnn_attention" else {}
+    # distribution) the checkpoint named as the dataset folder (<configuration>.pt) is used, or the one of --checkpoint
+    checkpoint_name = args.checkpoint if args.checkpoint is not None else dataset_path.name
+    loc_kwargs = {"checkpoint_name": checkpoint_name} if args.loc == "cnn_attention" else {}
 
     rows = []           # one row per estimate, or one empty row if the sample has none
     all_err = []

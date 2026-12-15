@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from torch.utils.data import DataLoader
 from tqdm import tqdm
-from localization.cnn_attention import SELDNet, INPUT_NORM
+from localization.cnn_attention import SELDNet, INPUT_NORM, ENERGY_BANDS
 from training.loader import FootstepDataset, output_frames
 from training.plots import plot_history, LOG_DIR
 
@@ -27,7 +27,21 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--train_conf", default=TRAIN_CONF_PATH, help="Path of the configuration file train.toml")
     parser.add_argument("--def_conf", default=DEFAULT_CONF_PATH,
                         help="Path of default.toml: filter, hop and amp_thr used to read and label the data, the same of evaluate.py")
-    return parser.parse_args()
+    parser.add_argument("--energy_branch", action="store_true",
+                        help="add the band-energy branch to the network (ENERGY_BANDS bands log spaced in the band of default.toml)")
+    parser.add_argument("--init", default=None,
+                        help="checkpoint (relative to the project root) whose conv and attention blocks initialize the network, "
+                             "e.g. checkpoints/hammer2_x10.pt; the final layers stay new")
+    parser.add_argument("--freeze_cnn", action="store_true",
+                        help="with --init: conv and attention blocks frozen (no gradient, always in eval), only the "
+                             "energy branch and the final layers are trained")
+    parser.add_argument("--seed", type=int, default=None, help="seed of the training (default: seed of train.toml)")
+    parser.add_argument("--name", default=None,
+                        help="name of the checkpoint <checkpoint_dir>/<name>.pt and of the log folder (default: the configuration)")
+    args = parser.parse_args()
+    if(args.freeze_cnn and args.init is None):
+        parser.error("--freeze_cnn needs --init")
+    return args
 
 def load_conf(conf_path: Path) -> dict:
     with open(conf_path, "rb") as f:
@@ -41,6 +55,26 @@ def dataset_info(data_dir: Path) -> tuple[int, int, list]:
     with open(data_dir / "dataset.json") as f:
         data = json.load(f)
     return len(data["sensor_pos"]), data["fs"], data["sensor_pos"]
+
+def init_from(model: SELDNet, path: Path, freeze: bool, expected: dict) -> None:
+    """
+    Copies the conv and attention blocks of the checkpoint in path into model; the final layers (fc_block and the
+    energy branch) stay new, since their size changes with the energy branch. With freeze the copied blocks get no
+    gradient and stay in eval() during the training (model.frozen_cnn).
+    expected: fields of the new checkpoint that must be the same of the old one (sensors, input, frames, scale, band).
+    """
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    for k, v in expected.items():
+        if(checkpoint.get(k) != v):
+            raise ValueError(f"{path.name}: {k} = {checkpoint.get(k)}, the training uses {v}")
+    state = {k: v for k, v in checkpoint["model_state"].items() if k.startswith(("conv_blocks.", "att_blocks."))}
+    missing = model.load_state_dict(state, strict=False).missing_keys
+    if(not all(k.startswith(("fc_block.", "energy_block.")) for k in missing)):
+        raise ValueError(f"{path.name}: conv or attention weights missing: {missing}")
+    if(freeze):
+        for p in list(model.conv_blocks.parameters()) + list(model.att_blocks.parameters()):
+            p.requires_grad = False
+        model.frozen_cnn = True
 
 def loss_fn(y_pred: torch.Tensor, y_true: torch.Tensor, bce_weight: float, mse_weight: float) -> torch.Tensor:
     """
@@ -67,11 +101,11 @@ def train_one_epoch(model: SELDNet, training_loader: DataLoader, optimizer: torc
     model.train()
     running_loss = 0
     bar = tqdm(training_loader, desc="Training", leave=False)
-    for inputs, labels in bar:
-        inputs = inputs.to(device)              # (B, N, input_size)
+    for *inputs, labels in bar:
+        inputs = [i.to(device) for i in inputs] # (B, N, input_size) [+ energies (B, T, N * bands)]
         labels = labels.to(device)              # (B, T, 3)
         optimizer.zero_grad()
-        outputs = model(inputs)                 # (B, T, 3)
+        outputs = model(*inputs)                # (B, T, 3)
         loss = loss_fn(outputs, labels, bce_weight, mse_weight)
         loss.backward()
         optimizer.step()
@@ -91,10 +125,10 @@ def val_one_epoch(model: SELDNet, validation_loader: DataLoader, device: str,
     preds = []
     targets = []
     with torch.no_grad():
-        for inputs, labels in tqdm(validation_loader, desc="Validation", leave=False):
-            inputs = inputs.to(device)          # (B, N, input_size)
+        for *inputs, labels in tqdm(validation_loader, desc="Validation", leave=False):
+            inputs = [i.to(device) for i in inputs]     # (B, N, input_size) [+ energies (B, T, N * bands)]
             labels = labels.to(device)          # (B, T, 3)
-            outputs = model(inputs)             # (B, T, 3)
+            outputs = model(*inputs)            # (B, T, 3)
             loss = loss_fn(outputs, labels, bce_weight, mse_weight)
             running_loss += loss.item()
             preds.append(outputs.cpu().numpy())
@@ -135,8 +169,10 @@ def frame_metrics(y_pred: np.ndarray, y_true: np.ndarray, det_thr: float, dist_s
 def main() -> None:
     """
     Train the network of one sensor configuration. The best weights (lowest validation loss) are saved in
-    <checkpoint_dir>/<configuration>.pt, the loss and the validation metrics of every epoch and their plots in
-    training/log/<configuration>/.
+    <checkpoint_dir>/<name>.pt, the loss and the validation metrics of every epoch and their plots in
+    training/log/<name>/ (name = --name, default the configuration).
+    With --energy_branch the network gets the band-energy branch; with --init its conv and attention blocks come
+    from a trained checkpoint, frozen with --freeze_cnn (only the energy branch and fc_block are trained).
     """
     args = parse_arguments()
     train_conf = load_conf(args.train_conf)
@@ -147,37 +183,53 @@ def main() -> None:
     device = torch.accelerator.current_accelerator().type if torch.accelerator.is_available() else "cpu"
     print(f"Using {device} device")
     T = output_frames(N, train_conf["window"]["input_size"])
-    train_dataset = FootstepDataset(train_dir, train_conf["window"]["input_size"], 
+    seed = args.seed if args.seed is not None else train_conf["training"]["seed"]
+    name = args.name if args.name is not None else args.configuration
+    train_dataset = FootstepDataset(train_dir, train_conf["window"]["input_size"],
                                                   train_conf["window"]["window_stride"],
-                                                  train_conf["window"]["dist_scale"], T, def_conf, random_offset=True, seed=train_conf["training"]["seed"],
-                                                  augmentation=train_conf.get("augmentation"))
-    val_dataset = FootstepDataset(val_dir, train_conf["window"]["input_size"], 
+                                                  train_conf["window"]["dist_scale"], T, def_conf, random_offset=True, seed=seed,
+                                                  augmentation=train_conf.get("augmentation"), energy_branch=args.energy_branch)
+    val_dataset = FootstepDataset(val_dir, train_conf["window"]["input_size"],
                                                       train_conf["window"]["val_stride"],
-                                                      train_conf["window"]["dist_scale"], T, def_conf, random_offset=False, seed=train_conf["training"]["seed"])
+                                                      train_conf["window"]["dist_scale"], T, def_conf, random_offset=False, seed=seed,
+                                                      energy_branch=args.energy_branch)
     # Workers not persistent in training: they are created again at every epoch with a copy of the dataset, so they
     # see the new windows of make_windows()
     train_dataloader = DataLoader(train_dataset, train_conf["training"]["batch_size"], True,
                                   num_workers=NUM_WORKERS_TRAIN, persistent_workers=False)
     val_dataloader = DataLoader(val_dataset, train_conf["training"]["batch_size"], False, 
                                 num_workers=NUM_WORKERS_VAL, persistent_workers=False)
-    torch.manual_seed(train_conf["training"]["seed"])
-    seld_net = SELDNet(N, train_conf["training"]["dropout"]).to(device)
-    optimizer = torch.optim.AdamW(seld_net.parameters(), lr=train_conf["training"]["lr"], weight_decay=train_conf["training"]["weight_decay"])
+    torch.manual_seed(seed)
+    n_energy = N * ENERGY_BANDS if args.energy_branch else 0
+    seld_net = SELDNet(N, train_conf["training"]["dropout"], n_energy=n_energy)
+    if(args.init is not None):
+        init_from(seld_net, ROOT / args.init, args.freeze_cnn,
+                  {"N": N, "fs": fs, "sensor_pos": sensor_pos, "input_size": train_conf["window"]["input_size"], "T": T,
+                   "output": seld_net.output, "dist_scale": train_conf["window"]["dist_scale"], "input_norm": INPUT_NORM,
+                   "data_params": {"band": def_conf["band"], "hop": def_conf["stream"]["hop"]}})
+        print(f"Conv and attention blocks from {args.init}{', frozen' if args.freeze_cnn else ''}")
+    seld_net = seld_net.to(device)
+    # Only the trainable parameters: AdamW would shrink also the frozen weights with the weight decay
+    optimizer = torch.optim.AdamW([p for p in seld_net.parameters() if p.requires_grad], lr=train_conf["training"]["lr"],
+                                  weight_decay=train_conf["training"]["weight_decay"])
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, factor=train_conf["training"]["factor"],
                                                            patience=train_conf["training"]["patience_lr"], 
                                                            min_lr=train_conf["training"]["min_lr"])
     epochs = train_conf["training"]["max_epochs"]
     patience = train_conf["training"]["patience"]
-    print(f"Configuration {args.configuration}: {N} sensors, fs {fs} Hz, {T} frames per window")
+    print(f"Configuration {args.configuration}: {N} sensors, fs {fs} Hz, {T} frames per window, seed {seed}, checkpoint {name}.pt")
+    if(args.energy_branch):
+        print(f"Energy branch: {ENERGY_BANDS} bands {def_conf['band']['low_cutoff']}-{def_conf['band']['high_cutoff']} Hz, "
+              f"{n_energy} energies per frame")
     print(f"Windows: {len(train_dataset)} training, {len(val_dataset)} validation")
     print(f"Network: {seld_net.model_size():,} parameters, learning rate {train_conf['training']['lr']}, "
           f"batch size {train_conf['training']['batch_size']}, at most {epochs} epochs, patience {patience}")
     print(f"Scheduler ReduceLROnPlateau: learning rate x {train_conf['training']['factor']} after "
           f"{train_conf['training']['patience_lr']} epochs without improvement, min {train_conf['training']['min_lr']}")
-    checkpoint_path = ROOT / train_conf["output"]["checkpoint_dir"] / f"{args.configuration}.pt"
+    checkpoint_path = ROOT / train_conf["output"]["checkpoint_dir"] / f"{name}.pt"
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = checkpoint_path.with_suffix(".tmp.pt")
-    log_dir = LOG_DIR / args.configuration
+    log_dir = LOG_DIR / name
     det_thr = def_conf["localization"]["cnn_attention"]["det_thr"]
     history = []
 
@@ -220,6 +272,10 @@ def main() -> None:
                     "hop": def_conf["stream"]["hop"],
                 },
                 "configuration": args.configuration,
+                "energy_branch": args.energy_branch,    # read by CNNAttention: energies of band_energies as 2nd input
+                "init_from": args.init,                 # checkpoint of the conv and attention blocks, None = from scratch
+                "frozen_cnn": args.freeze_cnn,
+                "seed": seed,
                 "dropout": train_conf["training"]["dropout"],
                 "weight_decay": train_conf["training"]["weight_decay"],
                 "augmentation": train_conf.get("augmentation"),

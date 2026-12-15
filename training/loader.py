@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from scipy import signal as sps
 from torch.utils.data import Dataset
-from localization.cnn_attention import SELDNet, encode_pos, normalize_input
+from localization.cnn_attention import SELDNet, encode_pos, normalize_input, band_limits, create_filters, band_energies
 from core.data import Sample
 
 ROOT = Path(__file__).parent.parent
@@ -65,11 +65,15 @@ class FootstepDataset(Dataset):
     The draws of window k at epoch e come from generators seeded with (seed, e, k) for the noise, (seed, e, k, 1)
     for the gain and (seed, e, k, 2) for the shift: reproducible, different in every DataLoader worker, and every
     part draws the same values with and without the others.
+    energy_branch (default False): for the energy branch of SELDNet every element becomes (x, e, y), with e (T, N * bands)
+    = band_energies of the window after the augmentation and before normalize_input, in frames of frame_size samples,
+    the same computation of CNNAttention. Not cached: computed from the window every time.
     """
     def __init__(self, data_dir: Path, input_size: int, window_stride: int,
             dist_scale: float, T: int, def_toml: dict, random_offset: bool = False, seed: int = 0,
-            augmentation: dict | None = None):
+            augmentation: dict | None = None, energy_branch: bool = False):
         super().__init__()
+        self.energy_branch = energy_branch
         self.input_size = input_size
         self.dist_scale = dist_scale
         self.T = T
@@ -101,6 +105,8 @@ class FootstepDataset(Dataset):
         if(not (data_dir / "dataset.json").is_file()):
             raise FileNotFoundError(f"{data_dir} is not a dataset: dataset.json not found")
         self.load_dataset(data_dir)
+        if(self.energy_branch):             # after load_dataset: self.fs is read there
+            self.energy_sos = create_filters(band_limits(def_toml), def_toml, self.fs)
         self.make_windows()
 
     def make_windows(self) -> None:
@@ -229,7 +235,7 @@ class FootstepDataset(Dataset):
     def __len__(self) -> int:
         return len(self.windows)
 
-    def __getitem__(self, k: int) -> tuple[torch.Tensor, torch.Tensor]:
+    def __getitem__(self, k: int) -> tuple[torch.Tensor, ...]:
         r, start = self.windows[k]
         # Memory maps: only the samples of the window are read from disk
         signal = np.load(self.cache_dir / f"{self.rec_names[r]}_signal.npy", mmap_mode="r")    # (N, L)
@@ -241,7 +247,9 @@ class FootstepDataset(Dataset):
             x = self.add_gain(x, k)
         if(self.noise is not None):
             x = self.add_noise(x, k)
-        x = normalize_input(x)                                                  # (N, input_size) same normalization of CNNAttention
+        # Energies before normalize_input, which removes the amplitude ratios between the sensors
+        e = band_energies(x, self.energy_sos, self.frame_size) if self.energy_branch else None    # (T, N * bands)
+        x = normalize_input(x)                                                # (N, input_size) same normalization of CNNAttention
         # Frame t covers the samples [start + t * frame_size, start + (t + 1) * frame_size): active if a step arrives in it
         t_arr = (self.arrivals[r] - start) // self.frame_size                   # frame of every arrival (any integer)
         frame_active = np.zeros(self.T, dtype=bool)                            # (T,)
@@ -250,7 +258,9 @@ class FootstepDataset(Dataset):
         for t in range(self.T):
             y[t, 1:] = encode_pos(pos, frame_active[t], self.arr_center[r], self.dist_scale)
             y[t, 0] = frame_active[t]
-        return torch.from_numpy(x), torch.from_numpy(y).float()                # (N, input_size), (T, 3)
+        if(e is not None):
+            return torch.from_numpy(x), torch.from_numpy(e), torch.from_numpy(y).float()   # (N, input_size), (T, N * bands), (T, 3)
+        return torch.from_numpy(x), torch.from_numpy(y).float()             # (N, input_size), (T, 3)
 
     def shift_source(self, signal: np.ndarray, start: int, p: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
         """
